@@ -65,3 +65,11 @@ class GateTests(unittest.TestCase):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("a shipped configuration carries a debug option", result.stdout)
+
+    def test_other_services_cannot_control_radio(self):
+        source = self.root / "app/src/mgmt.c"
+        with source.open("a") as output:
+            output.write("\nvoid reset_radio(void) { zlrs_lr2021_abort(); }\n")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("a service other than RF controls the LR2021", result.stdout)

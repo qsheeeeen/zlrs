@@ -57,8 +57,6 @@ jobs:
           cd zephyr-sdk-1.0.0
           ./setup.sh -t arm-zephyr-eabi -h -c
 
-      # Debug image: the overlay is the only place that sets CONFIG_ZLRS_APP_DEBUG, so this step
-      # is what keeps the debug-only options (shell, stats log, boot delay) compiling.
       - name: build (debug overlay, hf sku)
         run: |
           set -x

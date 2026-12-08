@@ -72,6 +72,10 @@ reject_matches "log storage depends on the management protocol:" \
 reject_matches "LR2021 hardware depends on a protocol context:" \
 	'zlrs_link_t|zlrs_link_complete|link/link.h' app/src/platform/lr2021.c app/src/platform/lr2021.h
 
+reject_matches "a service other than RF controls the LR2021:" \
+	'\bzlrs_lr2021_(init|read_status|irq_pending|process_irq|abort|slot|prepare|launch|started_us)\b' \
+	app/src --glob '*.[ch]' --glob '!rf.c' --glob '!**/platform/lr2021.[ch]'
+
 reject_matches "RF depends on the management wire protocol:" \
 	'zlrs/mgmt|ZLRS_MGMT' app/src/rf.c
 

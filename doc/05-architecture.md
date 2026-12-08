@@ -20,7 +20,7 @@ preserving that context's session and delivery progress.
 | Serial DATA | USB/UART endpoints, input/output queues, selection, drops | Supply bytes and accept complete received packets |
 | USB device | Device configuration and bus availability | Supply host-presence observations independently of serial input or control lines |
 | Management | Native MCUmgr groups, diagnostic schemas, maintenance session, export handles and timeout | Encode owner observations; complete cleanup before RF resumes |
-| RF | Link context, hardware schedule, active band, phase, duty and power | Own all radio transactions and publish observations |
+| RF | Link context, hardware schedule, active band, phase, duty and power | Publish observations |
 | Band policy | Quality history, dwell and probe decisions | Consume observations and request keep, planned transition or search |
 | Power policy | Feedback history and transmit setpoint | Consume peer quality and bounds; return a bounded setpoint |
 | User interface | Button sampling, long press, LED priority and cadence | Consume observations and publish cumulative input events |
@@ -29,51 +29,26 @@ preserving that context's session and delivery progress.
 | Application protocol | Wire encoding, pairing, sessions, FHSS, ARQ and replay | Zephyr application modules with explicit instances, time and transaction results |
 | Hardware adaptation | SPI, FIFO, IRQ timestamps, timer, crypto, entropy and sensors | Return hardware results without owning protocol state |
 
-Application lifecycle helpers live in `app/src/lifecycle.c`: image-confirmation
-rollback and deferred pairing writes share the application-loop owner. The main
-loop and management service use that interface. DATA admission, packet storage,
-ARQ and packet retirement live together in `app/src/link/data.c`; packet bytes
-and payload length have one owner. A submitted request retains its immutable wire
+Image-confirmation rollback and deferred pairing writes share the application-loop
+owner. A submitted request retains its immutable wire
 bytes until completion. Frame type and payload length come from those bytes and
 the request size; radio reconfiguration is rejected while a transaction is active.
-TX and RX submit through one internal radio-request implementation. Each link
-mechanism declares its interface in its matching header; sibling modules include those interfaces directly. Plans fill caller-owned
-destinations. Link, RF and persistence expose canonical read-only views within
-their owning context. Cross-thread events own their values;
+Link, RF and persistence expose canonical read-only views within their owning
+context. Cross-thread events own their values;
 management responses are encoded by the preemptible SMP worker from an owned
-snapshot captured at an application-owner boundary. Status and
-diagnostic reports share management field encoding; host tools format the public
-metrics for display.
-Region rules and hopping channel parameters share one table and one ID set.
-DATA decoding returns a borrowed view of the RX
-buffer; the control-frame union contains no payload array. Test peers generate
-wire input and drive the same reservation, finalization and completion interfaces
-as RF. They do not add alternate production receive or queue paths.
+snapshot captured at an application-owner boundary.
 
-RF builds the adopted link configuration once per modem change. Role, profile,
-modulation, MTU and resynchronization interval are read from that configuration;
-RF retains the slot clock and preparation deadlines it owns. Candidate modem
+RF builds the adopted link configuration once per modem change. Candidate modem
 configuration and timing are built locally and adopted together after validation.
-Current band mode and active band follow the adopted link configuration. Band policy
-reads role, mode and PHY from the same configuration and retains only decision history.
-Pairing deadlines are checked when advancing a slot. SHA digest and
-peripheral reservation operations share `app/src/platform/sha256.h`.
+Band policy reads the adopted configuration and retains only decision history.
 
 Board descriptions define peripheral availability, electrical assignments and the
 `zlrs,radio` node’s `regions` array. The region module owns the predefined plans
 and restricts lookup to this compiled array. Persistence and RF use that same
 lookup; board assembly and calibration own the hardware SKU.
 
-All application C/C++ sources and tests use the Zephyr build. Link, frame
-codec and region sources and their private headers live under `app/src/` and
-compile directly into the application target through one unconditional source
-list shared by the application and relevant test fixtures. Mandatory protocol
-components have no feature switches. Driver availability follows devicetree and
-the enabled Zephyr subsystem. Modules may use Zephyr APIs;
-service ownership determines dependencies rather than an OS-portability layer.
-Hardware drivers and shared USB/boot subsystems retain their Zephyr module
-organization. Native Ztest fixtures and hardware images exercise the same
-application sources.
+Service ownership determines dependencies. Native and hardware tests build the
+same application sources with Zephyr.
 
 ## Execution and data flow
 

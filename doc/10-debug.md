@@ -493,42 +493,9 @@ GPIO pin. Install the normal application afterwards to remove the injection grou
 
 ## Host and tool checks
 
-```sh
-bash tests/gates.sh
-python tests/tools/run.py
-```
-
-The [test system](../tests/README.md) defines source ownership, shared
-contracts, test selection and result artifacts. C/C++ protocol and policy
-checks use Zephyr Ztest on `native_sim/native/64`, including AddressSanitizer
-and UBSan. Required coverage
-includes:
-
-- Independent byte vectors for all eight air types, first-byte bit allocation,
-  common u32 sequences, P0/P1 exact lengths, empty DATA and 511-byte frames.
-- Inline DATA ownership, fixed-FLRC P1/P0 payloads of 499/503 bytes, automatic-mode
-  MTUs of 243/247 bytes and encoded tags.
-- LoRa SF6/SF7 airtime vectors, profile identifiers and rejected PHY mismatches.
-- Independent SHA/HMAC/HKDF/PBKDF2 vectors, multipart hashing and tag verification.
-- Both peers pairing and establishing sessions; duplicate requests, nonce zero,
-  changed IDs, wrong tuple confirmations, response/confirmation loss and repeats.
-- Common sequence boundaries across 32768 and 65536, forged high sequences,
-  wrong context, reflection, stale ACK, exhaustion and no within-context wrap.
-- DATA 127→0 and multiple wraps, lost reverse ACK, sink backpressure, unequal
-  directional speeds and prepared-ACK follow-up.
-- Confirmed-session LQ windows and gaps across boundaries, FHSS indices in every
-  domain, rate/power validation and duty deferral.
-- Entropy failure, nonce repetition, blocked proofs and successful recovery while
-  pending user DATA remains undelivered.
-- Automatic policy hysteresis, planned transitions, missed announcements,
-  one-way/total loss, failed/successful probes and preserved replay/ARQ progress.
-- Power recovery before automatic 2.4 GHz downgrades, post-boost feedback timing,
-  and asymmetric attenuation with actual TX setpoints reflected in simulated RSSI.
-
-Tool checks validate commands, accepted lengths/values, status decoding, device
-selection, bootloader-port discovery and hash/confirmation verdicts. Tree gates
-enforce application ownership, board-independent services, debug
-isolation, signed application installation and log-partition sizing.
+See [tool and tree checks](../tests/README.md#tool-and-tree-checks) for commands
+and [the Zephyr native matrix](../tests/README.md#zephyr-native-checks) for suite
+selection and reports.
 
 ## Native Zephyr acceptance
 
