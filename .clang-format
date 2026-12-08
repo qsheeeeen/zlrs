@@ -51,11 +51,11 @@ IndentGotoLabels: false
 IndentWidth: 8
 InsertBraces: true
 InsertNewlineAtEOF: true
-ReflowComments: false
+ReflowComments: true
 SeparateDefinitionBlocks: Always
 SpaceBeforeInheritanceColon: False
 SpaceBeforeParens: ControlStatementsExceptControlMacros
-SortIncludes: Never
+SortIncludes: CaseSensitive
 TabWidth: 8
 UseTab: ForContinuationAndIndentation
 WhitespaceSensitiveMacros:
