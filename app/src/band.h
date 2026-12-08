@@ -33,6 +33,12 @@ typedef struct {
 	} quality[2];
 } zlrs_band_policy_t;
 
+/* Apply after the last old-band frame, including when catch-up crossed frame wrap. */
+static inline bool zlrs_band_switch_due(uint32_t frame_index, uint32_t switch_frame)
+{
+	return switch_frame != 0U && frame_index - (switch_frame - 1U) <= INT32_MAX;
+}
+
 void zlrs_band_policy_init(zlrs_band_policy_t *policy, zlrs_role_t role, uint32_t duty_window_ms,
 			   uint32_t now_ms);
 void zlrs_band_policy_reset(zlrs_band_policy_t *policy, bool probe, uint32_t now_ms,

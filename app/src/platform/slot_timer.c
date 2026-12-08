@@ -6,7 +6,7 @@
  * command from RAM without kernel interaction, then pends an ordinary notification.
  */
 #include "platform/slot_timer.h"
-#include "link/link.h"
+#include "platform/slot_clock.h"
 
 #include <hardware/structs/timer.h>
 #include <hardware/ticks.h>
@@ -15,58 +15,7 @@
 #include <zephyr/irq.h>
 #include <zephyr/kernel.h>
 
-struct slot_clock {
-	uint32_t period_us;
-	uint32_t origin_us;
-	uint32_t next_us;
-	uint32_t frame;
-	uint32_t published_origin_us;
-	uint8_t slot;
-	int32_t shift_us;
-	uint32_t guard_us;
-};
-
-static uint32_t slot_clock_offset(uint32_t period_us, uint8_t slot)
-{
-	return (uint32_t)(((uint64_t)period_us * slot) / ZLRS_SLOT_COUNT);
-}
-
-bool zlrs_slot_timer_launch_ready(uint32_t now_us, uint32_t target_us, uint32_t lead_us)
-{
-	return lead_us > 0U && lead_us <= INT32_MAX &&
-	       (int32_t)(target_us - now_us) >= (int32_t)lead_us;
-}
-
-static uint32_t slot_clock_advance(struct slot_clock *clock, uint32_t now_us)
-{
-	uint32_t boundaries = 0U;
-
-	while ((int32_t)(now_us - clock->next_us) >= 0) {
-		if (clock->slot == 0U) {
-			clock->published_origin_us = clock->origin_us;
-			clock->frame++;
-		}
-		if (++clock->slot == ZLRS_SLOT_COUNT) {
-			clock->slot = 0U;
-			clock->origin_us +=
-				clock->period_us + (uint32_t)clock->shift_us + clock->guard_us;
-			clock->shift_us = 0;
-			clock->guard_us = 0U;
-		}
-		clock->next_us =
-			clock->origin_us + slot_clock_offset(clock->period_us, clock->slot);
-		boundaries++;
-	}
-	return boundaries;
-}
-
-static uint32_t slot_clock_next_origin(const struct slot_clock *clock)
-{
-	/* The last slot already installs the next origin, including the queued phase correction. */
-	return clock->slot == 0U ? clock->origin_us
-				 : clock->origin_us + clock->period_us + (uint32_t)clock->shift_us +
-					   clock->guard_us;
-}
+BUILD_ASSERT(ZLRS_SLOT_COUNT == 2U);
 
 uint32_t zlrs_slot_timer_scan_delay_ms(uint32_t cadence_us, uint16_t sync_every_n, bool acquired)
 {
@@ -121,7 +70,7 @@ static void slot_timer_isr(const void *arg)
 
 	const uint32_t now = zlrs_slot_timer_now_us();
 
-	const uint32_t lateness = now - slot_clock.next_us;
+	const uint32_t lateness = now - slot_clock_deadline(&slot_clock);
 	const uint32_t elapsed = slot_clock_advance(&slot_clock, now);
 	if (elapsed != 0U) {
 		stats.irq_late_us_max = MAX(stats.irq_late_us_max, lateness);
@@ -130,9 +79,10 @@ static void slot_timer_isr(const void *arg)
 		stats.missed_boundaries += elapsed - 1U;
 	}
 
-	timer->alarm[0] = slot_clock.next_us;
+	const uint32_t next_us = slot_clock_deadline(&slot_clock);
+	timer->alarm[0] = next_us;
 	/* An interrupt between the comparison and the alarm write must not lose an alarm. */
-	if ((int32_t)(zlrs_slot_timer_now_us() - slot_clock.next_us) >= 0) {
+	if ((int32_t)(zlrs_slot_timer_now_us() - next_us) >= 0) {
 		hw_set_bits(&timer->intf, 1U);
 	}
 
@@ -302,13 +252,12 @@ void zlrs_slot_timer_start(uint32_t period_us, uint32_t prepare_us, struct k_sem
 	slot_clock = (struct slot_clock){
 		.period_us = period_us < ZLRS_SLOT_COUNT ? ZLRS_SLOT_COUNT : period_us,
 		.origin_us = origin_us,
-		.next_us = origin_us,
 	};
 	prepare_lead_us = prepare_us;
 	__ASSERT_NO_MSG(wake != NULL);
 	owner_wake = wake;
 	running = true;
-	timer->alarm[0] = slot_clock.next_us;
+	timer->alarm[0] = origin_us;
 	timer->inte = 1U;
 	irq_unlock(key);
 }
@@ -349,9 +298,9 @@ void zlrs_slot_timer_reconfigure(uint32_t period_us, uint32_t prepare_us, uint32
 		if ((int32_t)(origin_us - zlrs_slot_timer_now_us()) < 1000) {
 			origin_us = zlrs_slot_timer_now_us() + 1000U;
 		}
-		slot_clock.period_us = period_us;
-		slot_clock.origin_us = slot_clock.next_us = origin_us;
-		slot_clock.slot = 0U;
+		slot_clock.period_us = MAX(period_us, ZLRS_SLOT_COUNT);
+		slot_clock.origin_us = origin_us;
+		slot_clock.slot = ZLRS_SLOT_DATA_A;
 		slot_clock.shift_us = 0;
 		slot_clock.guard_us = 0U;
 		prepare_lead_us = prepare_us;
@@ -366,12 +315,11 @@ void zlrs_slot_timer_reconfigure(uint32_t period_us, uint32_t prepare_us, uint32
 void zlrs_slot_timer_hold_next_frame(uint32_t guard_us)
 {
 	const unsigned int key = irq_lock();
-	if (slot_clock.slot == 0U) {
+	if (slot_clock.slot == ZLRS_SLOT_DATA_A) {
 		/* The last-slot IRQ has already installed the following origin. */
 		slot_clock.origin_us += guard_us;
-		slot_clock.next_us += guard_us;
 		timer->armed = 1U;
-		timer->alarm[0] = slot_clock.next_us;
+		timer->alarm[0] = slot_clock.origin_us;
 	} else {
 		slot_clock.guard_us = guard_us;
 	}

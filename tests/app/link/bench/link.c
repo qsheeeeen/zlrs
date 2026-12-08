@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "link/link.h"
+#include "../../platform/slot_timer/replay.h"
 #include "../../support/peer.h"
 #include <native_rtc.h>
 #include <stdio.h>
@@ -224,6 +225,59 @@ ZTEST(link_cost, test_missed_frame_catchup)
 		       "\"replay_median_ns\":%.3f,\"batch_median_ns\":%.3f}", i == 0 ? "" : ",\n",
 		       frames, replay_iterations, CONFIG_ZLRS_BENCH_ITERATIONS, replay[SAMPLES / 2],
 		       batch[SAMPLES / 2]);
+	}
+	puts("\n]}");
+}
+
+static __attribute__((noinline)) uint32_t advance_clock(struct slot_clock *clock, uint32_t now)
+{
+	return slot_clock_advance(clock, now);
+}
+
+static __attribute__((noinline)) uint32_t replay_clock(struct slot_clock *clock, uint32_t now)
+{
+	return replay_slot_clock(clock, now);
+}
+
+static double measure_timer(uint32_t frames, uint32_t iterations,
+			    uint32_t (*advance)(struct slot_clock *, uint32_t))
+{
+	const uint32_t origin = UINT32_MAX - 5000U;
+	const uint32_t period = 14581U;
+	const uint32_t now = origin + frames * period + period / 2U;
+	uint32_t total = 0U;
+	const uint64_t start = clock_ns();
+	for (uint32_t i = 0; i < iterations; i++) {
+		struct slot_clock clock = {.period_us = period, .origin_us = origin};
+		total += advance(&clock, now);
+		checksum = clock.frame;
+	}
+	const double ns = (double)(clock_ns() - start) / iterations;
+	zassert_equal(total, iterations * ZLRS_SLOT_COUNT * (frames + 1U));
+	zassert_equal(checksum, frames + 1U);
+	return ns;
+}
+
+ZTEST(link_cost, test_timer_catchup)
+{
+	const uint32_t gaps[] = {0U, 1U, 64U, 1024U, 65536U};
+	printf("{\"compiler\":\"%s\",\"samples_per_case\":%u,\"timer_catchup\":[\n", __VERSION__,
+	       SAMPLES);
+	for (size_t i = 0; i < ARRAY_SIZE(gaps); i++) {
+		const uint32_t frames = gaps[i];
+		const uint32_t iterations = CONFIG_ZLRS_BENCH_ITERATIONS;
+		const uint32_t replay_iterations = MAX(100U, iterations / (frames + 1U));
+		double replay[SAMPLES], batch[SAMPLES];
+		for (size_t sample = 0; sample < SAMPLES; sample++) {
+			replay[sample] = measure_timer(frames, replay_iterations, replay_clock);
+			batch[sample] = measure_timer(frames, iterations, advance_clock);
+		}
+		qsort(replay, SAMPLES, sizeof(replay[0]), compare);
+		qsort(batch, SAMPLES, sizeof(batch[0]), compare);
+		printf("%s{\"missed_frames\":%u,\"replay_iterations\":%u,\"batch_iterations\":%u,"
+		       "\"replay_median_ns\":%.3f,\"batch_median_ns\":%.3f}",
+		       i == 0 ? "" : ",\n", frames, replay_iterations, iterations,
+		       replay[SAMPLES / 2], batch[SAMPLES / 2]);
 	}
 	puts("\n]}");
 }

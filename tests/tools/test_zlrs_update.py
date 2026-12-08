@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import contextlib
 import io
+from itertools import permutations
 import os
 from pathlib import Path
 import struct
@@ -74,12 +75,20 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 update.wait_for_by_id(update.RECOVERY_PORT_HINT, 1)
 
-    def test_exact_serial_does_not_follow_a_substring_match(self):
-        selected = "/dev/serial/by-id/usb-zlrs_ZLRS_MCUBOOT_1234-if00"
-        other = "/dev/serial/by-id/usb-zlrs_ZLRS_MCUBOOT_12345-if00"
-        with patch.object(update, "find_by_id", return_value=[other, selected]):
-            self.assertEqual(update.wait_for_by_id(update.RECOVERY_PORT_HINT, 1,
-                             serial="1234", exact_serial=True), selected)
+    def test_recovery_selects_exact_identity_regardless_of_enumeration_order(self):
+        root = "/dev/serial/by-id/usb-zlrs_ZLRS_"
+        for serial in ("1", "1234", "AbCd", "Ff0012a"):
+            selected = f"{root}MCUBOOT_{serial}-if00"
+            unrelated = (f"{root}MCUBOOT_{serial}5-if00", f"{root}MCUBOOT_{serial}-if02",
+                         f"{root}{serial}-if02")
+            for matches in permutations((selected, *unrelated)):
+                with self.subTest(serial=serial, ports=matches), \
+                        patch("zlrs_mgmt.glob.glob", return_value=matches):
+                    self.assertEqual(update.wait_for_by_id(update.RECOVERY_PORT_HINT, 0,
+                                     serial=serial.swapcase(), exact_serial=True), selected)
+            with patch("zlrs_mgmt.glob.glob", return_value=unrelated):
+                self.assertIsNone(update.wait_for_by_id(update.RECOVERY_PORT_HINT, 0,
+                                  serial=serial, exact_serial=True))
 
     def test_recovery_identity_is_checked_even_when_application_alias_is_unknown(self):
         recovery = "/dev/serial/by-id/usb-zlrs_ZLRS_MCUBOOT_9999-if00"

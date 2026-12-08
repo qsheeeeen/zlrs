@@ -16,6 +16,7 @@ target_sources(app PRIVATE
   "${zlrs_root}/tests/app/lifecycle/test_pairing_save.cpp"
   "${zlrs_root}/tests/app/power/test_power.cpp"
   "${zlrs_root}/tests/app/platform/lr2021/test_helpers.cpp"
+  "${zlrs_root}/tests/app/platform/slot_timer/test_slot_clock.c"
   "${zlrs_root}/tests/app/region/test_region.cpp"
   "${zlrs_root}/app/src/power.c"
   "${zlrs_root}/app/src/band.c"

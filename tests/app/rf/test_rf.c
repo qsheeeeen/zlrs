@@ -207,8 +207,7 @@ static void peer_update_band(void)
 	peer.status.cfg.tx_power_dbm = next_power;
 	bool change = false, subg = false, probe = false;
 	zlrs_phy_t phy = ZLRS_PHY_FLRC_2600;
-	if (info->band_plan.switch_frame &&
-	    info->frame_index >= info->band_plan.switch_frame - 1U) {
+	if (zlrs_band_switch_due(info->frame_index, info->band_plan.switch_frame)) {
 		subg = info->band_plan.target_subg;
 		phy = info->band_plan.target_phy;
 		probe = !subg && (info->cfg.region != ZLRS_REGION_ISM2400 || phy < info->cfg.phy);
@@ -406,11 +405,6 @@ void zlrs_hash_release(void)
 uint32_t zlrs_lr2021_started_us(void)
 {
 	return clock_us;
-}
-
-bool zlrs_slot_timer_launch_ready(uint32_t now, uint32_t target, uint32_t lead)
-{
-	return lead > 0U && lead <= INT32_MAX && (int32_t)(target - now) >= (int32_t)lead;
 }
 
 bool zlrs_lr2021_irq_pending(void)
@@ -1309,6 +1303,35 @@ ZTEST(rf_results, test_credential_removal_retires_active_session)
 	status = zlrs_rf_state();
 	zassert_mem_equal(status->link->dev_id, empty_id, sizeof(empty_id));
 	zlrs_rf_resume();
+}
+
+ZTEST(rf_results, test_catchup_across_frame_wrap_applies_pending_band_change)
+{
+	if (!RF_TEST_BAND_AUTO) {
+		ztest_test_skip();
+		return;
+	}
+	start_automatic_peers();
+	frames(150U);
+	zassert_equal(local->status.cfg.region, ZLRS_REGION_ISM2400);
+	zassert_true(local->status.session_valid);
+	local->status.frame_index = UINT32_MAX - 4U;
+	const zlrs_band_plan_t plan = {.region = ZLRS_REGION_ISM2400,
+				      .automatic = true,
+				      .phy = local->status.cfg.phy,
+				      .target_subg = true,
+				      .switch_frame = UINT32_MAX - 1U};
+	zassert_true(link_band_plan_valid(local, &plan, local->status.frame_index));
+	link_adopt_band_plan(local, &plan);
+	mode = PREPARE_FAIL;
+	frames(1U);
+	zassert_equal(local->status.cfg.region, ZLRS_REGION_ISM2400);
+	delayed_frames = 7U;
+	frames(1U);
+	zassert_equal(local->status.frame_index, 4U);
+	zassert_equal(local->status.cfg.region, ZLRS_REGION_CN433);
+	zassert_equal(local->status.band_plan.switch_frame, 0U);
+	zassert_true(local->status.session_valid);
 }
 
 ZTEST(rf_results, test_automatic_band_recovery_and_session_retention)

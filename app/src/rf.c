@@ -434,8 +434,7 @@ static void update_band(uint32_t now_ms)
 	if (!info->cfg.automatic_band) {
 		return;
 	}
-	if (info->band_plan.switch_frame != 0U &&
-	    info->frame_index >= info->band_plan.switch_frame - 1U) {
+	if (zlrs_band_switch_due(info->frame_index, info->band_plan.switch_frame)) {
 		change_band(info->band_plan.target_subg ? ZLRS_DATA_BAND_SUBG : ZLRS_DATA_BAND_24,
 			    info->band_plan.target_phy,
 			    !info->band_plan.target_subg &&

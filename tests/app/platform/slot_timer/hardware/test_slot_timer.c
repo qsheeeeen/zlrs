@@ -9,17 +9,6 @@
 
 static K_SEM_DEFINE(owner_wake, 0, 1);
 
-ZTEST(slot_timer, test_launch_deadline_guard)
-{
-	zassert_true(zlrs_slot_timer_launch_ready(1000U, 1025U, 25U));
-	zassert_true(zlrs_slot_timer_launch_ready(999U, 1025U, 25U));
-	zassert_false(zlrs_slot_timer_launch_ready(1001U, 1025U, 25U));
-	zassert_false(zlrs_slot_timer_launch_ready(1025U, 1025U, 25U));
-	zassert_true(zlrs_slot_timer_launch_ready(UINT32_MAX - 15U, 9U, 25U));
-	zassert_false(zlrs_slot_timer_launch_ready(UINT32_MAX - 14U, 9U, 25U));
-	zassert_false(zlrs_slot_timer_launch_ready(0U, 1000U, 0U));
-}
-
 ZTEST(slot_timer, test_scan_delay)
 {
 	zassert_equal(zlrs_slot_timer_scan_delay_ms(14580U, 255U, false), 300U);

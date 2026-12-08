@@ -7,6 +7,20 @@ extern "C" {
 #include "band.h"
 }
 
+ZTEST(BandPolicy, test_switch_deadline_survives_frame_wrap)
+{
+	const uint32_t targets[] = {1U, 2U, 600U, 0x80000000U, UINT32_MAX - 1U, UINT32_MAX};
+	const int32_t offsets[] = {INT32_MIN, -65535, -2, -1, 0, 1, 2, 65535, INT32_MAX};
+	for (uint32_t target : targets) {
+		for (int32_t offset : offsets) {
+			const uint32_t frame = (uint32_t)((int64_t)target - 1 + offset);
+			zassert_equal(zlrs_band_switch_due(frame, target), offset >= 0,
+				      "target=%u frame=%u offset=%d", target, frame, offset);
+			zassert_false(zlrs_band_switch_due(frame, 0U));
+		}
+	}
+}
+
 namespace
 {
 struct BandSample {

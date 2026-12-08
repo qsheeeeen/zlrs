@@ -148,6 +148,63 @@ files and commits. CI retains measurements without noisy wall-clock thresholds.
 These measurements use software SHA on the host. Board SHA, SPI, deadline jitter
 and over-the-air throughput require the hardware fixtures below.
 
+The benchmark also reports timer and link catch-up separately. `timer_catchup`
+compares the production slot clock with the previous boundary-by-boundary loop,
+using the same initial state near timer wrap. Its zero-gap sample has both
+slots due in the current frame. The results measure clock arithmetic on the
+host. The loaded alarm-latency fixture measures interrupt timing on the board.
+
+## Timing invariants
+
+This command checks the production C helpers with CBMC from the repository root.
+
+```sh
+(
+  set -e
+  for proof in prove_launch_ready prove_packet_deadline prove_band_deadline prove_minimum_period_clock; do
+    cbmc -I app/src -I include --bounds-check --pointer-check \
+      --signed-overflow-check --div-by-zero-check --function "$proof" \
+      tests/app/platform/slot_timer/prove_deadlines.c
+  done
+)
+```
+
+The deadline proofs quantify over every starting timestamp, signed 32-bit
+relative offset and unsigned lead or airtime. They check the required lead,
+full airtime reservation, the latest legal TX time and the band transition
+deadline. The modular comparisons interpret a deadline within a signed
+half-range. The former band comparison has a counterexample at
+`switch_frame = 0xfffffffe`, `frame_index = 4`. The preceding frame has passed,
+but the raw unsigned comparison reports the change as still pending. The native
+RF suite exercises that catch-up through the owner for both automatic roles.
+
+The next timer alarm is derived from the frame origin and slot. For an
+uncorrected frame with period `p >= 2` and slot A due by `d` microseconds,
+Euclidean division gives `d = q*p + r`, with `0 <= r < p`. Each of the first
+`q` frames contributes two due boundaries, advances the origin by `p` and
+increments the frame once. In the last frame A is due and B is due exactly
+when `r >= floor(p/2)`. The resulting origin is advanced by one more period
+only if B was consumed. Its next deadline is strictly ahead of the sample.
+A pending guard or phase adjustment is consumed with the first due B before
+applying the regular rule at the corrected origin. The hardware caller keeps
+successive boundaries ordered and within the forward half-range. Since
+`2*q <= q*p <= INT32_MAX`, the boundary count fits even after adding the two
+final boundaries and any initial corrected boundaries. Timestamp and frame
+sums wrap modulo 2^32. CBMC checks the regular minimum-period case over every
+timestamp and frame count. The native differential test checks odd and even
+periods, both starting slots, positive and negative adjustments and guards.
+
+The elapsed-time property retains the TX alarm arming regression (`9a88d83`).
+The DATA quality property retains cross-window loss accounting (`8a53849`).
+The recovery-port property checks exact identity across enumeration orders and
+retains the wrong-device regression (`01d2d0c`). Earlier history includes
+removed protocol paths and hardware-specific behavior. This command lists commits
+explicitly labeled as fixes and the files they touched.
+
+```sh
+git log --format='%h %s' --regexp-ignore-case --extended-regexp --grep='^fix(\(|:)' --name-only
+```
+
 ## Hardware acceptance
 
 Hardware runners stay explicit because their inputs include board serial

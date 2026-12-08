@@ -291,6 +291,29 @@ ZTEST(Link, test_QualityWindowBoundary)
 	zexpect_equal(stats->lq_percent, 100U);
 }
 
+ZTEST(Link, test_QualityWindowChargesNewLossesAfterEveryReset)
+{
+	static zlrs_link_t link;
+	const uint32_t losses[] = {0U, 1U, 2U, 127U, 128U, 256U, UINT32_MAX - 1024U};
+	for (uint32_t lost : losses) {
+		link_quality_reset(&link);
+		uint32_t seq = 0U;
+		for (unsigned int i = 0; i < ZLRS_LQ_WINDOW_FRAMES; i++) {
+			link_lq_account(&link, ++seq);
+		}
+		const auto previous_generation = link.status.stats.lq_generation;
+		seq += lost;
+		const uint32_t received = lost < ZLRS_LQ_WINDOW_FRAMES ? ZLRS_LQ_WINDOW_FRAMES - lost : 1U;
+		for (uint32_t i = 0; i < received; i++) {
+			link_lq_account(&link, ++seq);
+		}
+		zassert_equal(link.status.stats.lq_generation, previous_generation + 1U, "loss=%u", lost);
+		zassert_equal(link.status.stats.lq_percent, 100U * received / (lost + received));
+		zassert_equal(link.status.stats.lq_expected, 0U);
+		zassert_equal(link.status.stats.lq_rx, 0U);
+	}
+}
+
 static void connect_saved(sim_t *sim, zlrs_profile_t profile);
 
 static void inject_quality(sim_t *sim, uint8_t quality, uint32_t now)
@@ -1084,8 +1107,7 @@ static void automatic_frame(sim_t *sim, zlrs_band_policy_t policies[2])
 		const zlrs_link_status_t *info = &link->status;
 		bool changed = false, target = false, probe = false;
 		zlrs_phy_t phy = ZLRS_PHY_FLRC_2600;
-		if (info->band_plan.switch_frame &&
-		    info->frame_index >= info->band_plan.switch_frame - 1) {
+		if (zlrs_band_switch_due(info->frame_index, info->band_plan.switch_frame)) {
 			target = info->band_plan.target_subg;
 			phy = static_cast<zlrs_phy_t>(info->band_plan.target_phy);
 			probe = !target &&

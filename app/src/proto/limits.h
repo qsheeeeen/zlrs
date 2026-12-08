@@ -25,6 +25,11 @@
 #define ZLRS_SYNC_SLOT_DATA    1U
 #define ZLRS_SYNC_SLOT_PAIRING 2U
 
+/* Superframe slots, see doc/07-protocol.md. */
+#define ZLRS_SLOT_DATA_A 0U /* Leader to Follower */
+#define ZLRS_SLOT_DATA_B 1U /* Follower to Leader */
+#define ZLRS_SLOT_COUNT  2U
+
 /* Hop table length, must be a multiple of the channel count */
 #define ZLRS_FHSS_SEQUENCE_LEN 256U
 

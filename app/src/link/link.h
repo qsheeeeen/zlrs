@@ -42,12 +42,6 @@ extern "C" {
 #define ZLRS_SESS_CONFIRM_MS     500U
 #define ZLRS_DATA_CONFIRM_FRAMES 16U
 
-/* Superframe slots, see doc/07-protocol.md */
-#define ZLRS_SLOT_DATA_A 0U /* first half of the data window: Leader -> Follower */
-#define ZLRS_SLOT_DATA_B 1U /* second half of the data window: Follower -> Leader */
-
-#define ZLRS_SLOT_COUNT 2U
-
 #include "link/state.h"
 
 /* Completion status: the port layer folds the radio result into these two */
