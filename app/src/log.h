@@ -18,6 +18,7 @@ static inline void zlrs_log_console_sync(void)
 }
 #endif
 
+#if defined(CONFIG_LOG_BACKEND_FS)
 typedef struct {
 	uint16_t count;
 	uint16_t num[CONFIG_LOG_BACKEND_FS_FILES_LIMIT];
@@ -29,3 +30,4 @@ int zlrs_log_file_id(const char *name);
 
 /* What the store holds: file count and per-file size, sorted by file number */
 int zlrs_log_info(zlrs_log_info_t *out);
+#endif
