@@ -213,7 +213,9 @@ static void advance_hops(zlrs_link_t *link, uint32_t frames, uint8_t slots)
 	link->status.stats.hop_advances += frames * ZLRS_SLOT_COUNT + slots;
 	if (fhss->sequence_count != 0U) {
 		/* Reduce before multiplying so even a wrapping counter leaves the hop in phase. */
-		const uint16_t offset = (frames % fhss->sequence_count) * ZLRS_SLOT_COUNT + slots;
+		const uint16_t offset = frames == 0U
+					? slots
+					: (frames % fhss->sequence_count) * ZLRS_SLOT_COUNT + slots;
 		zlrs_fhss_set_index(fhss, fhss->index + offset);
 	}
 }
