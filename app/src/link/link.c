@@ -203,16 +203,18 @@ static bool handle_rx(zlrs_link_t *link, uint16_t len, uint32_t now_ms)
 	return true;
 }
 
-static void advance_hop(zlrs_link_t *link)
+static void advance_hops(zlrs_link_t *link, uint32_t frames, uint8_t slots)
 {
-	if (link->status.cfg.hopping == 0U) {
-		/* Pinned to the sync channel (entry 0 of the hop table) */
+	if (link->status.cfg.hopping == 0U || link->status.state != ZLRS_STATE_CONNECTED) {
 		return;
 	}
 
-	if (link->status.state == ZLRS_STATE_CONNECTED) {
-		link->status.stats.hop_advances++;
-		zlrs_fhss_set_index(&link->status.fhss, link->status.fhss.index + 1U);
+	zlrs_fhss_t *fhss = &link->status.fhss;
+	link->status.stats.hop_advances += frames * ZLRS_SLOT_COUNT + slots;
+	if (fhss->sequence_count != 0U) {
+		/* Reduce before multiplying so even a wrapping counter leaves the hop in phase. */
+		const uint16_t offset = (frames % fhss->sequence_count) * ZLRS_SLOT_COUNT + slots;
+		zlrs_fhss_set_index(fhss, fhss->index + offset);
 	}
 }
 
@@ -510,7 +512,7 @@ bool zlrs_link_advance_slot(zlrs_link_t *link, uint8_t slot, uint32_t now_ms)
 	if (pairing) {
 		link->slot_idle = link_pair_advance(link);
 	} else if (link->status.state == ZLRS_STATE_CONNECTED) {
-		advance_hop(link);
+		advance_hops(link, 0U, 1U);
 	} else if (link->status.state == ZLRS_STATE_SEARCHING &&
 		   link->status.cfg.role == ZLRS_ROLE_LEADER && !link->status.session_valid &&
 		   !link->session_pending) {
@@ -525,7 +527,17 @@ void zlrs_link_skip_slot(zlrs_link_t *link, uint8_t slot)
 	if (slot == ZLRS_SLOT_DATA_A) {
 		link->status.frame_index++;
 	}
-	advance_hop(link);
+	advance_hops(link, 0U, 1U);
+}
+
+void zlrs_link_skip_frames(zlrs_link_t *link, uint32_t frames)
+{
+	if (frames == 0U) {
+		return;
+	}
+	link->slot = ZLRS_SLOT_DATA_B;
+	link->status.frame_index += frames;
+	advance_hops(link, frames, 0U);
 }
 
 void zlrs_link_tx_started(zlrs_link_t *link, uint32_t now_ms)

@@ -2319,6 +2319,82 @@ ZTEST_INSTANTIATE_TEST_SUITE_P(cases, LinkProfiles,
 			       test_PayloadAdmissionDuringTxLeavesTheActiveFrameFrozen,
 			       LinkProfiles_params);
 
+ZTEST(Link, test_BatchedCatchupMatchesIndividualSlots)
+{
+	static zlrs_link_t batch, step;
+	const uint32_t frame_gaps[] = {0U, 1U, 2U, 125U, 128U, 257U, 1024U};
+	for (unsigned int region = 0; region < ZLRS_REGION_COUNT; region++) {
+		for (auto state : {ZLRS_STATE_UNCONFIGURED, ZLRS_STATE_UNPAIRED, ZLRS_STATE_PAIRING,
+				   ZLRS_STATE_SEARCHING, ZLRS_STATE_CONNECTED}) {
+			for (bool hopping : {false, true}) {
+				for (uint32_t skipped : frame_gaps) {
+					memset(&batch, 0, sizeof(batch));
+					batch.status.state = state;
+					batch.status.cfg.hopping = hopping;
+					batch.status.frame_index = UINT32_MAX - 1U;
+					batch.status.stats.hop_advances = UINT32_MAX - 2U;
+					batch.slot_ms = 123U;
+					batch.slot_idle = true;
+					zlrs_fhss_init(&batch.status.fhss,
+						       static_cast<zlrs_region_id_t>(region), 42U);
+					batch.status.fhss.index = batch.status.fhss.sequence_count - 1U;
+					memcpy(&step, &batch, sizeof(step));
+					for (uint32_t frame = 0; frame < skipped; frame++) {
+						zlrs_link_skip_slot(&step, ZLRS_SLOT_DATA_A);
+						zlrs_link_skip_slot(&step, ZLRS_SLOT_DATA_B);
+					}
+					zlrs_link_skip_frames(&batch, skipped);
+					zassert_mem_equal(&batch, &step, sizeof(batch),
+							  "region=%u state=%d hopping=%d frames=%u",
+							  region, state, hopping, skipped);
+				}
+			}
+		}
+	}
+
+	/* Large gaps wrap the hop counter but must use all bits when computing phase. */
+	batch.status.state = ZLRS_STATE_CONNECTED;
+	batch.status.cfg.hopping = true;
+	const auto before = batch.status.fhss.index;
+	const auto count = batch.status.fhss.sequence_count;
+	const auto stats = batch.status.stats.hop_advances;
+	const uint64_t hops = (uint64_t)UINT32_MAX * ZLRS_SLOT_COUNT;
+	zlrs_link_skip_frames(&batch, UINT32_MAX);
+	zexpect_equal(batch.status.fhss.index, (before + hops) % count);
+	zexpect_equal(batch.status.stats.hop_advances, (uint32_t)(stats + hops));
+	batch.status.fhss = {};
+	zlrs_link_skip_frames(&batch, 1U);
+	zexpect_equal(batch.status.fhss.index, 0U);
+}
+
+ZTEST(Link, test_ArqRetryDeadlineIsRelativeToLaunchAcrossWrap)
+{
+	static zlrs_link_t link;
+	for (uint32_t sent : {0U, 1U, 123456U, UINT32_MAX - 7U, UINT32_MAX}) {
+		for (uint16_t timeout : {0, 1, 30, UINT16_MAX}) {
+			const int64_t limit = timeout != 0U ? timeout : ZLRS_ARQ_TIMEOUT_MS;
+			const int64_t offsets[] = {INT32_MIN, -100, -1, 0, limit - 1,
+						   limit, limit + 1, INT32_MAX};
+			link.arq_sent_ms = sent;
+			link.status.cfg.arq_timeout_ms = timeout;
+			for (unsigned int flags = 0; flags < 8; flags++) {
+				link.status.arq_used = (flags & BIT(0)) != 0U;
+				link.arq_launched = (flags & BIT(1)) != 0U;
+				link.arq_local_failed = (flags & BIT(2)) != 0U;
+				for (int64_t offset : offsets) {
+					const auto now = static_cast<uint32_t>(sent + offset);
+					const bool due = link.status.arq_used &&
+							 (link.arq_local_failed ||
+							  (link.arq_launched && offset >= limit));
+					zassert_equal(link_arq_retry_due(&link, now), due,
+						      "sent=%u timeout=%u flags=%u offset=%lld", sent,
+						      timeout, flags, (long long)offset);
+				}
+			}
+		}
+	}
+}
+
 ZTEST_SUITE(AutomaticBandLink, NULL, NULL, NULL, NULL, NULL);
 ZTEST_SUITE(FinalizedAck, NULL, NULL, NULL, NULL, NULL);
 ZTEST_SUITE(Link, NULL, NULL, NULL, NULL, NULL);

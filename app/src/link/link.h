@@ -352,6 +352,8 @@ const zlrs_radio_req_t *zlrs_link_finalize(zlrs_link_t *link, const zlrs_link_pl
 
 /* Advance a missed slot without building a packet, consuming data or changing session state. */
 void zlrs_link_skip_slot(zlrs_link_t *link, uint8_t slot);
+/* Skip whole frames starting with DATA_A, preserving the hop cadence. */
+void zlrs_link_skip_frames(zlrs_link_t *link, uint32_t frames);
 
 /* Call after successful SET_TX. Successful completion also supplies a fallback
  * for radios without a separate launch notification. */

@@ -174,3 +174,56 @@ ZTEST(link_cost, test_measurements)
 }
 
 ZTEST_SUITE(link_cost, NULL, NULL, NULL, NULL, NULL);
+
+static double measure_catchup(uint32_t frames, uint32_t iterations, bool batch)
+{
+	static zlrs_link_t link;
+	memset(&link, 0, sizeof(link));
+	link.status.state = ZLRS_STATE_CONNECTED;
+	link.status.cfg.hopping = 1U;
+	zlrs_fhss_init(&link.status.fhss, ZLRS_REGION_ISM2400, 42U);
+	const uint64_t start = clock_ns();
+	if (batch) {
+		for (uint32_t i = 0; i < iterations; i++) {
+			zlrs_link_skip_frames(&link, frames);
+		}
+	} else {
+		for (uint32_t i = 0; i < iterations; i++) {
+			for (uint32_t frame = 0; frame < frames; frame++) {
+				for (uint8_t slot = 0; slot < ZLRS_SLOT_COUNT; slot++) {
+					zlrs_link_skip_slot(&link, slot);
+				}
+			}
+		}
+	}
+	const double ns = (double)(clock_ns() - start) / iterations;
+	const uint64_t elapsed = (uint64_t)iterations * frames;
+	const uint64_t hops = elapsed * ZLRS_SLOT_COUNT;
+	zassert_equal(link.status.frame_index, (uint32_t)elapsed);
+	zassert_equal(link.status.stats.hop_advances, (uint32_t)hops);
+	zassert_equal(link.status.fhss.index, hops % link.status.fhss.sequence_count);
+	return ns;
+}
+
+ZTEST(link_cost, test_missed_frame_catchup)
+{
+	const uint32_t gaps[] = {1U, 64U, 1024U, 65536U};
+	printf("{\"compiler\":\"%s\",\"samples_per_case\":%u,\"missed_frame_catchup\":[\n",
+	       __VERSION__, SAMPLES);
+	for (size_t i = 0; i < ARRAY_SIZE(gaps); i++) {
+		const uint32_t frames = gaps[i];
+		const uint32_t replay_iterations = MAX(100U, CONFIG_ZLRS_BENCH_ITERATIONS / frames);
+		double replay[SAMPLES], batch[SAMPLES];
+		for (size_t sample = 0; sample < SAMPLES; sample++) {
+			replay[sample] = measure_catchup(frames, replay_iterations, false);
+			batch[sample] = measure_catchup(frames, CONFIG_ZLRS_BENCH_ITERATIONS, true);
+		}
+		qsort(replay, SAMPLES, sizeof(replay[0]), compare);
+		qsort(batch, SAMPLES, sizeof(batch[0]), compare);
+		printf("%s{\"missed_frames\":%u,\"replay_iterations\":%u,\"batch_iterations\":%u,"
+		       "\"replay_median_ns\":%.3f,\"batch_median_ns\":%.3f}", i == 0 ? "" : ",\n",
+		       frames, replay_iterations, CONFIG_ZLRS_BENCH_ITERATIONS, replay[SAMPLES / 2],
+		       batch[SAMPLES / 2]);
+	}
+	puts("\n]}");
+}

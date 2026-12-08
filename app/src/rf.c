@@ -1088,22 +1088,18 @@ void zlrs_rf_frame(void)
 	zlrs_slot_timer_wait_frame(&start_us, &timer_frame);
 
 	/* Frames elapsed during maintenance still advance the original hop cadence. */
-	while (++consumed_frame < timer_frame) {
-		facts.skipped_frames++;
+	const uint32_t skipped = timer_frame - consumed_frame - 1U;
+	consumed_frame = timer_frame;
+	facts.skipped_frames += skipped;
 #if IS_ENABLED(CONFIG_ZLRS_APP_DEBUG)
-		if (maintenance_gap) {
-			facts.maintenance.skipped_after_maintenance++;
-		} else {
-			facts.maintenance.skipped_without_maintenance++;
-		}
-#endif
-		for (uint8_t slot = 0U; slot < ZLRS_SLOT_COUNT; slot++) {
-			zlrs_link_skip_slot(&link_data, slot);
-		}
+	if (maintenance_gap) {
+		facts.maintenance.skipped_after_maintenance += skipped;
+	} else {
+		facts.maintenance.skipped_without_maintenance += skipped;
 	}
-#if IS_ENABLED(CONFIG_ZLRS_APP_DEBUG)
 	maintenance_gap = false;
 #endif
+	zlrs_link_skip_frames(&link_data, skipped);
 	phase_adj_set = false;
 	const uint32_t period = facts.frame_period_us * CONFIG_ZLRS_APP_PACING_SCALE;
 	transition_reserved = false;

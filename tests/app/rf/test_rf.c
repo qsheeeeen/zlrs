@@ -1127,6 +1127,28 @@ ZTEST(rf_results, test_failed_data_retries_next_frame)
 	zassert_equal(local->status.queue_count, 0U);
 }
 
+ZTEST(rf_results, test_lost_ack_retries_next_frame_without_delivering_twice)
+{
+	connected_peers();
+	local->status.cfg.resync_every_n = peer.status.cfg.resync_every_n = 0U;
+	const uint32_t retries = local->status.stats.tx_retries;
+	const uint16_t size = sizeof(outgoing) - 1U;
+	zassert_equal(zlrs_test_write(local, outgoing, size), size);
+	mode = RX_FAIL;
+	frames(1U);
+	zassert_equal(peer_delivered, size);
+	zassert_equal(local->status.queue_count, size);
+	zassert_equal(local->status.stats.tx_retries, retries);
+	frames(1U);
+	zassert_equal(local->status.stats.tx_retries, retries + 1U);
+	zassert_equal(peer_delivered, size);
+	zassert_equal(local->status.queue_count, size);
+	mode = NORMAL;
+	frames(10U);
+	zassert_equal(peer_delivered, size);
+	zassert_equal(local->status.queue_count, 0U);
+}
+
 ZTEST(rf_results, test_hash_busy_skips_tx_without_consuming_protocol_state)
 {
 	connected_peers();
