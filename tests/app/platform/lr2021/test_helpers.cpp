@@ -45,32 +45,29 @@ ZTEST(RadioHelpers, test_PeriodicSyncAcquisition)
 
 ZTEST(RadioHelpers, test_TransmitDeadlineReservesWholePacketAcrossTimerWrap)
 {
-	const uint32_t targets[] = {1234U, UINT32_MAX - 15U};
-	const uint32_t airtimes[] = {100U, 1100U, 40000U};
-
-	const struct {
-		int32_t slack;
-		bool fits;
-		uint32_t allowed;
-	} cases[] = {
-		{-1, false, 0U}, {0, true, 0U},     {11, true, 11U},
-		{50, true, 50U}, {100, true, 100U}, {500, true, 100U},
-	};
-
+	const uint32_t targets[] = {0U, 1234U, UINT32_MAX - 15U, UINT32_MAX};
+	const uint32_t airtimes[] = {0U, 100U, 1100U, 40000U, INT32_MAX, UINT32_MAX};
 	for (uint32_t target : targets) {
 		for (uint32_t airtime : airtimes) {
-			const uint32_t required =
-				ZLRS_LR2021_TX_COMMAND_US + ZLRS_LR2021_STARTUP_US + airtime;
-			for (const auto &c : cases) {
-				uint32_t latest = 0U;
-				const uint32_t end = target + required + c.slack;
-				zassert_equal(
-					zlrs_lr2021_tx_deadline(target, end, airtime, &latest),
-					c.fits);
-				if (c.fits) {
-					zexpect_equal(latest - target, c.allowed);
-					zexpect_true((static_cast<int32_t>(end - latest -
-									   required)) >= (0));
+			const uint64_t required = (uint64_t)airtime + ZLRS_LR2021_TX_COMMAND_US +
+						  ZLRS_LR2021_STARTUP_US;
+			const uint32_t cap = ZLRS_LR2021_TX_MAX_LATE_US;
+			const uint32_t durations[] = {0U, INT32_MAX, 0x80000000U, UINT32_MAX,
+				(uint32_t)(required - 1U), (uint32_t)required, (uint32_t)(required + 1U),
+				(uint32_t)(required + cap - 1U), (uint32_t)(required + cap),
+				(uint32_t)(required + cap + 1U)};
+			for (uint32_t duration : durations) {
+				const bool fits = duration <= INT32_MAX && duration >= required;
+				uint32_t latest = target - 1U;
+				zassert_equal(zlrs_lr2021_tx_deadline(target, target + duration,
+								    airtime, &latest), fits);
+				if (fits) {
+					const uint32_t late = latest - target;
+					zexpect_true(late <= cap);
+					zexpect_true(late + required <= duration);
+					zexpect_true(late == cap || late + required == duration);
+				} else {
+					zexpect_equal(latest, target - 1U);
 				}
 			}
 		}

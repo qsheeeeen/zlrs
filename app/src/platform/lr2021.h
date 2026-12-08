@@ -76,20 +76,19 @@ uint32_t zlrs_lr2021_started_us(void);
 #define ZLRS_LR2021_TX_MAX_LATE_US   100U
 
 /* Bound lateness and reserve the complete command, startup and packet airtime.
- * Signed differences preserve deadlines across the hardware timer's wrap. */
+ * A slot end must be within the forward half of the hardware timer range. */
 static inline bool zlrs_lr2021_tx_deadline(uint32_t target_us, uint32_t end_us, uint32_t airtime_us,
 					   uint32_t *latest_us)
 {
-	const int32_t slack =
-		(int32_t)(end_us - target_us) -
-		(int32_t)(ZLRS_LR2021_TX_COMMAND_US + ZLRS_LR2021_STARTUP_US + airtime_us);
+	const uint32_t duration = end_us - target_us;
+	const uint32_t overhead = ZLRS_LR2021_TX_COMMAND_US + ZLRS_LR2021_STARTUP_US;
 
-	if (slack < 0) {
+	if (duration > INT32_MAX || duration < overhead || airtime_us > duration - overhead) {
 		return false;
 	}
-	*latest_us = target_us + ((uint32_t)slack < ZLRS_LR2021_TX_MAX_LATE_US
-					  ? (uint32_t)slack
-					  : ZLRS_LR2021_TX_MAX_LATE_US);
+	const uint32_t slack = duration - overhead - airtime_us;
+	*latest_us = target_us + (slack < ZLRS_LR2021_TX_MAX_LATE_US ? slack
+								   : ZLRS_LR2021_TX_MAX_LATE_US);
 	return true;
 }
 
