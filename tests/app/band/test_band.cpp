@@ -47,8 +47,9 @@ void good(uint32_t now, BandSample *o)
 	o->link.cfg = sample_cfg;
 	o->link.state = ZLRS_STATE_CONNECTED;
 	o->power.ceiling_dbm = 1;
+	o->link.cfg.tx_power_dbm = o->power.ceiling_dbm;
 	o->now_ms = o->link.last_rx_ms = o->link.last_peer_feedback_ms = now;
-	o->link.paired = o->link.session_valid = o->link.cfg.tx_power_dbm = true;
+	o->link.paired = o->link.session_valid = true;
 	o->link.stats.last_rssi = o->link.peer_rssi_dbm = -60;
 	o->link.stats.lq_percent = o->link.peer_lq_percent = 100;
 }
@@ -205,7 +206,7 @@ ZTEST_P(BandBoost, test_WaitsForFreshFeedbackAfterMaximumPower)
 	zlrs_band_policy_init(&p, role, 0, 0);
 	BandSample o;
 	good(100, &o);
-	o.link.cfg.tx_power_dbm = false;
+	o.link.cfg.tx_power_dbm = 0;
 	if (peer_direction) {
 		o.link.peer_rssi_dbm = -90;
 	} else {
@@ -217,7 +218,7 @@ ZTEST_P(BandBoost, test_WaitsForFreshFeedbackAfterMaximumPower)
 	o.now_ms = o.link.last_rx_ms = o.link.last_peer_feedback_ms = 150;
 	zexpect_equal(evaluate(&p, &o), ZLRS_BAND_BOOST);
 	o.now_ms = o.link.last_rx_ms = 200;
-	o.link.cfg.tx_power_dbm = true;
+	o.link.cfg.tx_power_dbm = o.power.ceiling_dbm;
 	zexpect_equal(evaluate(&p, &o), ZLRS_BAND_KEEP);
 	zexpect_false(p.bad.active);
 	for (uint32_t now : {300U, 2299U}) {
@@ -268,10 +269,10 @@ ZTEST(BandPolicy, test_LoweringPowerInvalidatesPostMaximumQualityEvidence)
 	o.now_ms = o.link.last_rx_ms = o.link.last_peer_feedback_ms = 2000;
 	o.link.peer_lq_generation = 2;
 	zexpect_equal(evaluate(&p, &o), ZLRS_BAND_KEEP);
-	o.link.cfg.tx_power_dbm = false;
+	o.link.cfg.tx_power_dbm = 0;
 	o.link.peer_lq_generation = 3;
 	zexpect_equal(evaluate(&p, &o), ZLRS_BAND_KEEP);
-	o.link.cfg.tx_power_dbm = true;
+	o.link.cfg.tx_power_dbm = o.power.ceiling_dbm;
 	o.now_ms = o.link.last_rx_ms = o.link.last_peer_feedback_ms = 3000;
 	zexpect_equal(evaluate(&p, &o), ZLRS_BAND_KEEP);
 	o.link.peer_lq_generation = 4;
@@ -506,7 +507,7 @@ ZTEST(BandPolicy, test_BoostQualificationCrossesClockWrap)
 	BandSample o;
 	good(UINT32_MAX - 49U, &o);
 	o.link.peer_rssi_dbm = -90;
-	o.link.cfg.tx_power_dbm = false;
+	o.link.cfg.tx_power_dbm = 0;
 	zassert_equal(evaluate(&p, &o), ZLRS_BAND_BOOST);
 	for (uint32_t now : {10U, 2009U}) {
 		good(now, &o);
