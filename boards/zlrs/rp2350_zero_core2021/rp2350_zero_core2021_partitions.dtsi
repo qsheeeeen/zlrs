@@ -23,7 +23,7 @@
  *   0x300000  trace     256 KB   bounded CTF snapshots (trace debug images only)
  *
  * The log and coredump partitions cost a third of what used to be NVS space: NVS holds nine settings and a layout marker, so 32 KB is generous, while a board that reboots on its own needs the
- * lines from before the reset (doc/06-firmware.md).
+ * lines from before the reset.
  */
 
 &flash0 {

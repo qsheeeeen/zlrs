@@ -2,21 +2,6 @@
 # Copyright (c) 2026 zlrs contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tree checks that need no build (doc/10-debug.md#host-and-tool-checks):
-#
-#   1. app/ never branches on a board. Modules read hardware properties and aliases directly
-#      from devicetree, so supporting a board is a devicetree job, not a code change.
-#   2. shipped configurations carry no ZLRS_APP_DEBUG_* option. Those exist for bench images;
-#      the marker symbol CONFIG_ZLRS_APP_DEBUG lives in app/debug.conf only.
-#   3. the application is never installed as a UF2: BOOTSEL carries the bootloader image only,
-#      every application image goes through the bootloader (doc/06-firmware.md). A document or
-#      tool that brings the app-UF2 path back fails here.
-#   4. the log ring fits its partition: the file backend's FILE_SIZE × FILES_LIMIT has to equal
-#      the log_partition in the board's flash layout, or the ring either wastes flash or
-#      overwrites the coredump partition next to it (doc/06-firmware.md).
-#   5. RF owns link instances; frontends use business interfaces and own their channels.
-#   6. tests/app follows firmware modules; tests/tools checks host scripts.
-#
 # Usage: tests/gates.sh
 
 set -u
@@ -84,8 +69,31 @@ reject_matches "RF depends on the management wire protocol:" \
 reject_matches "a shipped configuration carries a debug option:" \
 	'ZLRS_APP_DEBUG' app boards --glob '*.conf' --glob '*defconfig' --glob '!**/*debug*'
 
+uf2_scan_paths=(boards tools)
+for path in doc README.md; do
+	if [ -e "$path" ]; then
+		uf2_scan_paths+=("$path")
+	fi
+done
 reject_matches "the application-as-UF2 path is forbidden:" \
-	-e 'signed\.uf2' -e 'make-signed-uf2' doc README.md boards tools
+	-e 'signed\.uf2' -e 'make-signed-uf2' "${uf2_scan_paths[@]}"
+
+for fixture in tests/app/*/; do
+	module=${fixture%/}
+	module=${module##*/}
+	case "$module" in
+		support|unit) continue ;;
+	esac
+	if [ -d "app/src/$module" ] || [ -f "app/src/$module.c" ]; then
+		continue
+	fi
+	if ! fixture_source=$(find "$fixture" -type f \( -name '*.[ch]' -o -name '*.cpp' \
+		-o -name '*.hpp' -o -name '*.py' -o -name 'testcase.yaml' \) -print -quit); then
+		bad "cannot check the production owner of $fixture"
+	elif [ -n "$fixture_source" ]; then
+		bad "$fixture has no production module under app/src"
+	fi
+done
 
 app_conf=app/prj.conf
 partitions=boards/zlrs/rp2350_zero_core2021/rp2350_zero_core2021_partitions.dtsi

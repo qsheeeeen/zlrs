@@ -1,7 +1,7 @@
 /*
  * Protocol authentication and key derivation, implemented once in app/src/proto/crypto.c.
  * SHA-256 device access lives in app/src/platform/sha256.c; host tests replace only
- * that hash operation. See doc/08-security.md for the key tree and wire rules.
+ * that hash operation.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -20,8 +20,6 @@ extern "C" {
 
 /*
  * KDF(key, label[, ctx]): HKDF-SHA256 with an empty salt and info = label || ctx.
- * The derived values follow the key derivations in
- * doc/08-security.md#cryptographic-parameters.
  */
 void zlrs_kdf(const uint8_t *key, size_t key_len, const char *label, const uint8_t *ctx,
 	      size_t ctx_len, uint8_t *out, size_t out_len);
@@ -32,7 +30,7 @@ void zlrs_tag(const uint8_t *key, size_t key_len, const uint8_t *data, size_t le
 
 /*
  * Passphrase -> root key: PBKDF2-HMAC-SHA256.
- * The salt carries the KDF version (doc/08-security.md#cryptographic-parameters).
+ * The salt carries the KDF version.
  * The caller passes the iteration count; the device fixes the derivation rule and the
  * management tool cannot change it.
  */

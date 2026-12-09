@@ -50,8 +50,7 @@ if(CONFIG_ZLRS_APP_DEBUG_TRACE)
   )
 endif()
 
-# App-internal headers use their paths on disk, such as "platform/lr2021.h" and "serial.h"
-# (the layers are described in doc/05-architecture.md).
+# App-internal headers use paths such as "platform/lr2021.h" and "serial.h".
 target_include_directories(app PRIVATE
   "${zlrs_app_dir}/src"
 )

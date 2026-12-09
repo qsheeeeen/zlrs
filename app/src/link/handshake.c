@@ -226,8 +226,7 @@ static void derive_pair(zlrs_link_t *link)
 
 	/*
 	 * Both ids plus the two pairing nonces, sorted and concatenated: both ends get the same
-	 * pair_key, and re-pairing changes the nonces, which replaces the whole subtree below
-	 * (see doc/08-security.md#cryptographic-parameters).
+	 * pair_key, and re-pairing changes the nonces, which replaces the whole subtree below.
 	 */
 	const bool reverse =
 		memcmp(link->status.dev_id, link->status.pairing.peer_id, ZLRS_DEV_ID_LEN) > 0;

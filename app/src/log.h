@@ -1,6 +1,5 @@
 /*
- * Log store: the flash ring the file logging backend writes to (app/src/log.c,
- * doc/06-firmware.md). Used by management log export.
+ * Log store: flash file ring used by management log export.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

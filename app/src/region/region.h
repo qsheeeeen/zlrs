@@ -1,6 +1,6 @@
 /*
  * Region layer: turns "where is this used" into a channel plan, power ceiling and duty
- * cap (doc/07-protocol.md). Selection is restricted to the board-defined region set.
+ * cap. Selection is restricted to the board-defined region set.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

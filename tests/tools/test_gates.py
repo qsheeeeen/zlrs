@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,8 +17,7 @@ class GateTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        shutil.copyfile(REPO / "README.md", self.root / "README.md")
-        for name in ("app", "boards", "include", "tools", "doc", "tests"):
+        for name in ("app", "boards", "include", "tools", "tests"):
             shutil.copytree(REPO / name, self.root / name,
                             ignore=shutil.ignore_patterns("build*", "__pycache__"))
 
@@ -30,6 +30,20 @@ class GateTests(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_optional_documentation_is_checked_when_present(self):
+        (self.root / "README.md").write_text("Install the app with signed.uf2\n")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("application-as-UF2 path is forbidden", result.stdout)
+
+    def test_new_firmware_test_directory_needs_a_production_owner(self):
+        fixture = self.root / "tests/app/unowned"
+        fixture.mkdir()
+        (fixture / "testcase.yaml").write_text("tests: {}\n")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("tests/app/unowned/ has no production module", result.stdout)
+
     def test_failed_search_is_not_a_clean_tree(self):
         binary = self.root / "bin"
         binary.mkdir()
@@ -39,6 +53,15 @@ class GateTests(unittest.TestCase):
         result = self.run_gate(PATH=str(binary) + os.pathsep + os.environ["PATH"])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("scan failed", result.stdout)
+
+        conf = self.root / "app/prj.conf"
+        config = re.sub(r"(?m)^CONFIG_LOG_BACKEND_FS_FILES_LIMIT=\d+$",
+                        "CONFIG_LOG_BACKEND_FS_FILES_LIMIT=0", conf.read_text())
+        conf.write_text(config)
+        result = self.run_gate(PATH=str(binary) + os.pathsep + os.environ["PATH"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("scan failed", result.stdout)
+        self.assertIn("log ring is 0 bytes", result.stdout)
 
     def test_missing_boundary_source_fails(self):
         (self.root / "app/src/persist.h").unlink()

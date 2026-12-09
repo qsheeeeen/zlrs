@@ -3,7 +3,7 @@
  * in every application image.
  *
  * - The watchdog turns a hang into a reset. It does not roll back by itself: the rollback verdict
- *   is the image confirm bit (doc/06-firmware.md). Armed at PRE_KERNEL_1, so even a hang in the
+ *   is the image confirm bit. Armed at PRE_KERNEL_1, so even a hang in the
  *   POST_KERNEL driver init gets reset, and fed from the blocking loops only — a dedicated
  *   feeding thread would defeat the point.
  * - CONFIG_RESET_ON_FATAL_ERROR makes Zephyr reboot after collecting the coredump and

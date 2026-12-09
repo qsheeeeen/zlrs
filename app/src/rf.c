@@ -95,8 +95,6 @@ static bool maintenance_gap;
 
 #endif
 static zlrs_duty_t duty;
-/* Identity is read or generated at boot before use.
- * See doc/08-security.md#identity-and-threat-model. */
 
 static uint32_t consumed_frame;
 /* Link-loss alarm only follows a connection already established. */

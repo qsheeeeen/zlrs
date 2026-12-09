@@ -6,7 +6,7 @@
 # One command upgrades a healthy device: trigger recovery, wait for the bootloader's recovery
 # port, upload the signed image and wait for the application to come back. No replugging, no
 #
-# Flow (see doc/06-firmware.md):
+# Update flow:
 #   1. send the recovery command to the application's management port (tools/zlrs.py recovery),
 #      the application sets the boot-mode flag and reboots;
 #   2. MCUboot stops in serial recovery and enumerates as "ZLRS MCUBOOT" (two CDCs: recovery

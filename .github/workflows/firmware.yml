@@ -1,8 +1,7 @@
 # Copyright (c) 2026 zlrs contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Firmware build: install the west workspace (~5 GB) and the Zephyr SDK the way the README
-# describes, then build both sub-G SKUs and audit the linked timed-launch paths.
+# Build both SubG SKUs and audit the linked timed-launch paths.
 # Runs separately from host/native checks, with failures reported on every PR.
 
 name: firmware
@@ -41,7 +40,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build device-tree-compiler
 
-      # Build the workspace with the repository's own script: CI also validates the README flow
       - name: workspace (venv + west init/update + requirements)
         run: |
           set -x
@@ -57,13 +55,15 @@ jobs:
           cd zephyr-sdk-1.0.0
           ./setup.sh -t arm-zephyr-eabi -h -c
 
-      - name: build (debug overlay, hf sku)
+      - name: build (debug overlay for both skus)
         run: |
           set -x
           . zlrs/tools/zephyr-env.sh
-          zlrs-build -d build-debug -- \
-            -DEXTRA_CONF_FILE="$ZLRS_REPO_ROOT/app/debug.conf" \
-            -DDTC_OVERLAY_FILE="$ZLRS_REPO_ROOT/app/debug.overlay"
+          for sku in hf lf; do
+            ZLRS_BOARD="rp2350_zero_core2021/rp2350a/m33_0/${sku}" zlrs-build -d "build-debug-${sku}" -- \
+              -DEXTRA_CONF_FILE="$ZLRS_REPO_ROOT/app/debug.conf" \
+              -DDTC_OVERLAY_FILE="$ZLRS_REPO_ROOT/app/debug.overlay"
+          done
 
       # Every board target is a bootloader target (there is no bare variant), so the signed image
       # and the bootloader are always built together. The application is installed and updated
@@ -78,11 +78,28 @@ jobs:
             # BOOTSEL carries the bootloader image only
             test -e "build-${sku}/mcuboot/zephyr/zephyr.uf2"
             test ! -e "build-${sku}/app/zephyr/zephyr.uf2"
+            test -e "build-${sku}/app/zephyr/zephyr.signed.bin"
+          done
+
+      - name: verify production firmware configuration
+        run: |
+          for sku in hf lf; do
+            config="build-${sku}/app/zephyr/.config"
+            for symbol in ZLRS_APP_SECURITY_PROFILE_P1 ZLRS_APP_FHSS ZLRS_APP_DATA_ARQ ZLRS_APP_DYNAMIC_POWER WATCHDOG MCUMGR_TRANSPORT_UART; do
+              if ! grep -qx "CONFIG_${symbol}=y" "$config"; then
+                echo "::error file=$config::Production firmware requires CONFIG_${symbol}=y"
+                exit 1
+              fi
+            done
+            if grep -Ex '^CONFIG_(ZLRS_APP_DEBUG|DMA)=y$' "$config"; then
+              echo "::error file=$config::Production firmware requires bench mode and DMA disabled"
+              exit 1
+            fi
           done
 
       - name: audit timed-launch RAM closure and code budget
         run: |
-          for build in build-debug build-hf build-lf; do
+          for build in build-debug-hf build-debug-lf build-hf build-lf; do
             objdump=$(sed -n 's/^CMAKE_OBJDUMP:FILEPATH=//p' "$build/app/CMakeCache.txt")
             .venv/bin/python zlrs/tools/check_ram.py "$build/app/zephyr/zephyr.elf" \
               --objdump "$objdump" --report "$build/ram-audit.json"

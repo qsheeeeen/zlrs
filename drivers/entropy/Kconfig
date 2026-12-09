@@ -16,7 +16,7 @@ config ZLRS_RP2350_TRNG
 	  handles bounded timeouts and recovery without waiting on hardware.
 	  Ordinary reads wait with a deadline; ISR-safe reads consume only ready bytes.
 	  Zephyr's entropy_rpi_pico goes through pico-sdk get_rand_64(), which spins with interrupts
-	  off and kills USB, so it is not used here. See doc/08-security.md#entropy-contract.
+	  off and kills USB, so it is not used here.
 
 if ZLRS_RP2350_TRNG
 

@@ -1,5 +1,5 @@
 /*
- * RP2350 hardware TRNG entropy source (see doc/08-security.md#entropy-contract).
+ * RP2350 hardware TRNG entropy source.
  *
  * Why not Zephyr's entropy_rpi_pico: that path calls pico-sdk's get_rand_64(), which takes
  * a spinlock and disables interrupts, and only returns once 192 ROSC samples have filled the

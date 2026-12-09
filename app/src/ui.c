@@ -38,7 +38,7 @@ static void pairing_input(struct input_event *event, void *user_data)
 INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_ALIAS(zlrs_pair_hold)), pairing_input, NULL);
 #endif
 
-/* 20 Hz looks continuous to the eye and costs nothing on the strip (doc/09-ux.md) */
+/* 20 Hz looks continuous to the eye and costs nothing on the strip. */
 #define LED_REFRESH_MS 50U
 
 /*
@@ -54,8 +54,8 @@ INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_ALIAS(zlrs_pair_hold)), pairing_input, NU
 #define LED_PIXELS 1U
 
 /*
- * The RF owner is cooperative (doc/05-architecture.md), so this one is preemptive:
- * it runs only while the link thread is blocked, and the link thread preempts it again the moment
+ * The RF owner is cooperative and the UI thread is preemptible.
+ * The UI runs while the link thread is blocked, and the link thread preempts it again the moment
  * it wakes. A strip write therefore never stretches a slot.
  */
 #define UI_THREAD_STACK_SIZE 2048U

@@ -1,6 +1,6 @@
 /*
- * Hopping sequence, see doc/07-protocol.md: both ends derive the same table from fhss_seed,
- * slot 0 of every block stays on the sync channel and the rest are shuffled within the block.
+ * Both ends derive the same hopping table from fhss_seed.
+ * Slot 0 of every block stays on the sync channel and the rest are shuffled within the block.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
