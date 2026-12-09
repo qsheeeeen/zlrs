@@ -2,6 +2,7 @@
 
 #include <stdalign.h>
 #include <zephyr/drivers/entropy.h>
+#include <zephyr/irq.h>
 #include <zephyr/ztest.h>
 
 #include "platform/sha256.h"
@@ -79,6 +80,36 @@ ZTEST(slot_timer, test_shared_notifications_preserve_deadlines_and_frame_identit
 	zassert_true((int32_t)(timing.irq_us - deadline) >= 0);
 	zassert_true((int32_t)(timing.wake_us - deadline) >= 0);
 	zlrs_slot_timer_stop();
+}
+
+ZTEST(slot_timer, test_alarm_catches_up_after_1024_frames_with_irqs_masked)
+{
+	const uint32_t period_us = 128U;
+	const uint32_t missed_frames = 1024U;
+	uint32_t frame = 0U;
+	uint32_t started_us;
+	struct zlrs_slot_timer_stats before, after;
+
+	zassert_ok(zlrs_slot_timer_init());
+	zlrs_slot_timer_stats(&before);
+	const unsigned int key = irq_lock();
+	zlrs_slot_timer_start(period_us, 0U, &owner_wake);
+	const uint32_t origin_us = zlrs_slot_timer_next_frame_us();
+	const uint32_t resume_us = origin_us + missed_frames * period_us;
+	while ((int32_t)(zlrs_slot_timer_now_us() - resume_us) < 0) {
+	}
+	const uint32_t unlocked_us = zlrs_slot_timer_now_us();
+	irq_unlock(key);
+	zlrs_slot_timer_wait_frame(&started_us, &frame);
+	const uint32_t resumed_us = zlrs_slot_timer_now_us();
+	zlrs_slot_timer_stop();
+	zlrs_slot_timer_stats(&after);
+	const uint32_t missed = after.missed_boundaries - before.missed_boundaries;
+	printk("SLOT_CATCHUP requested_frames=%u frame=%u missed_boundaries=%u resume_us=%u\n",
+	       missed_frames, frame, missed, resumed_us - unlocked_us);
+	zassert_true(frame >= missed_frames + 1U);
+	zassert_equal(started_us, origin_us + (frame - 1U) * period_us);
+	zassert_true(missed >= missed_frames * 2U);
 }
 
 static volatile bool launch_fired;
