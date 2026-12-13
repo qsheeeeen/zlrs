@@ -7,7 +7,7 @@
 
 #pragma once
 
-/* Current wire format only; SYNC must declare this exact version. */
+/* Fixed-turn protocol version. Both peers must agree on the SYNC version. */
 #define ZLRS_PROTO_VERSION 13U
 
 /* Frame: type/config(1) + common seq(4) + typed body + tag(0/4). */

@@ -5,7 +5,8 @@
 #include <zephyr/sys/byteorder.h>
 
 _Static_assert(ZLRS_PKT_SESS_CFM == ZLRS_FRAME_TYPE_MASK, "eight types require three bits");
-_Static_assert(ZLRS_PROTO_VERSION <= 15U, "SYNC version requires a new format above 15");
+_Static_assert(ZLRS_PROTO_VERSION <= 15U && ZLRS_BURST_VERSION <= 15U,
+	       "SYNC version requires a new format above 15");
 _Static_assert(ZLRS_PROFILE_P1 == 1, "SYNC profile has one bit for P0/P1");
 
 const zlrs_packet_layout_t zlrs_packet_layouts[ZLRS_FRAME_TYPE_MASK + 1U] = {
@@ -68,11 +69,16 @@ uint16_t zlrs_frame_encode(const zlrs_frame_t *frame, uint8_t *buf, uint16_t cap
 	case ZLRS_PKT_DATA_L2F:
 	case ZLRS_PKT_DATA_F2L: {
 		const zlrs_data_header_t *header = &frame->body.data.header;
-		if (header->data_seq > ZLRS_DATA_SEQ_MASK ||
+		if (header->data_seq > ZLRS_DATA_SEQ_MASK || header->ack > ZLRS_BURST_ACK_MASK ||
+		    (!header->burst && (header->grant || header->ack > 1U)) ||
+		    (header->grant && payload_len != ZLRS_DATA_PREFIX_LEN) ||
 		    header->lq_percent > ZLRS_LQ_VALUE_MASK) {
 			return 0U;
 		}
-		p[0] = (header->data_seq << ZLRS_DATA_SEQ_SHIFT) | header->ack;
+		buf[0] |= (header->burst ? ZLRS_DATA_BURST : 0U) | ((header->ack >> 1U) << 3U) |
+			  (header->grant ? ZLRS_DATA_GRANT : 0U);
+		p[0] = (header->data_seq << ZLRS_DATA_SEQ_SHIFT) |
+		       (header->ack & ZLRS_DATA_ACK_MASK);
 		p[1] = header->rssi_magnitude;
 		p[2] = header->lq_percent | (header->lq_toggle ? ZLRS_LQ_TOGGLE_MASK : 0U);
 		return len; /* Payload and tag belong to the reserved packet storage. */
@@ -119,7 +125,7 @@ bool zlrs_frame_decode(zlrs_frame_t *frame, const uint8_t *buf, uint16_t len, ui
 		return false;
 	}
 	const uint8_t type = buf[0] & ZLRS_FRAME_TYPE_MASK;
-	if ((type != ZLRS_PKT_SYNC && (buf[0] & ~ZLRS_FRAME_TYPE_MASK) != 0U) ||
+	if ((type > ZLRS_PKT_SYNC && (buf[0] & ~ZLRS_FRAME_TYPE_MASK) != 0U) ||
 	    sys_get_le32(buf + 1U) == 0U) {
 		return false;
 	}
@@ -133,9 +139,15 @@ bool zlrs_frame_decode(zlrs_frame_t *frame, const uint8_t *buf, uint16_t len, ui
 	switch (frame->type) {
 	case ZLRS_PKT_DATA_L2F:
 	case ZLRS_PKT_DATA_F2L:
+		if ((!(buf[0] & ZLRS_DATA_BURST) && buf[0] != type) ||
+		    ((buf[0] & ZLRS_DATA_GRANT) && payload_len != ZLRS_DATA_PREFIX_LEN)) {
+			return false;
+		}
 		frame->body.data = (zlrs_data_view_t){
 			.header = {.data_seq = p[0] >> ZLRS_DATA_SEQ_SHIFT,
-				   .ack = (p[0] & ZLRS_DATA_ACK_MASK) != 0U,
+				   .ack = ((buf[0] >> 3U) & 7U) * 2U + (p[0] & ZLRS_DATA_ACK_MASK),
+				   .grant = (buf[0] & ZLRS_DATA_GRANT) != 0U,
+				   .burst = (buf[0] & ZLRS_DATA_BURST) != 0U,
 				   .rssi_magnitude = p[1],
 				   .lq_percent = p[2] & ZLRS_LQ_VALUE_MASK,
 				   .lq_toggle = (p[2] & ZLRS_LQ_TOGGLE_MASK) != 0U},

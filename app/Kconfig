@@ -84,16 +84,16 @@ config ZLRS_APP_PREPARE_US
 
 config ZLRS_APP_DATA_24_PREPARE_US
 	int "Preparation time for fixed 2.4 GHz data slots (us)"
-	default 1600
+	default 1200
 	range 100 10000
 	help
 	  Covers RX cleanup, packet authentication, modem setup and FIFO loading.
-	  Validated with polling SPI under bidirectional load and peer pauses.
+	  Includes a full FIFO transfer in each direction at the RX/TX boundary.
 	  Both peers must use the same frame timing.
 
 config ZLRS_APP_AUTO_24_PREPARE_US
 	int "Preparation time for 2.4 GHz slots in automatic band mode (us)"
-	default ZLRS_APP_DATA_24_PREPARE_US
+	default 900
 	range 100 10000
 	help
 	  Automatic mode limits frames to 255 bytes for LoRa fallback, so FIFO
@@ -141,9 +141,26 @@ config ZLRS_APP_DATA_ARQ
 	bool "Reliable data transfer (ARQ)" if ZLRS_APP_DEBUG
 	default y
 	help
-	  On by default: the receiver flips the DATA body's ACK bit for each accepted data packet.
-	  The sender waits for that flip before sending the next packet and retransmits on timeout.
+	  Retain packets until the peer acknowledges successful delivery. Burst mode
+	  uses cumulative ACKs. Fixed turns use stop-and-wait.
 	  Off means best-effort (drop when full, count it).
+
+config ZLRS_APP_FIFO_DMA
+	bool "DMA for long LR2021 FIFO transfers"
+	default y
+	depends on HAS_RPI_PICO && SPI_PL022 && DMA_RPI_PICO && !SPI_PL022_DMA
+	help
+	  Requires an exclusive SPI peripheral and its TX/RX DMA channels.
+	  Short register commands and the launch ISR keep polling.
+
+config ZLRS_APP_BURST
+	bool "Protocol v14 with one-slot grants and cumulative ACKs"
+	default y
+	depends on ZLRS_APP_DATA_ARQ && ZLRS_APP_SECURITY_PROFILE_P1
+	help
+	  Both peers must run this version. On 2.4 GHz FLRC an idle receiver
+	  can lend its next slot to a busy sender. Up to three DATA packets
+	  remain in flight before a cumulative ACK. Disable on both peers for fixed turns.
 
 config ZLRS_APP_DYNAMIC_POWER
 	bool "Adapt DATA transmit power to quality reported by the peer" if ZLRS_APP_DEBUG

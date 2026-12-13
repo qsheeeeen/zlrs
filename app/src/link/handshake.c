@@ -9,6 +9,11 @@
 /* Session key derivation, three-step confirmation and schedule synchronization. */
 #define LABEL_SESSION "zlrs/session"
 
+static uint8_t protocol_version(const zlrs_link_t *link)
+{
+	return link->status.cfg.burst ? ZLRS_BURST_VERSION : ZLRS_PROTO_VERSION;
+}
+
 void link_roll_session(zlrs_link_t *link)
 {
 	link->status.session_valid = false;
@@ -68,6 +73,9 @@ static void session_activate(zlrs_link_t *link)
 	/* Keep the handshake's TX counter; reset only the new session's DATA/LQ state. */
 	link_quality_reset(link);
 	link->status.arq_used = 0U;
+	link->arq_cursor = 0U;
+	link->grant_slots = 0U;
+	link->offer_slot = false;
 	link->arq_launched = false;
 	link->arq_local_failed = false;
 	link->arq_retries = 0U;
@@ -85,7 +93,7 @@ bool link_handle_schedule(zlrs_link_t *link, const zlrs_frame_t *frame, uint32_t
 	if (link->status.cfg.role != ZLRS_ROLE_FOLLOWER ||
 	    schedule->hop_index >= link->status.fhss.sequence_count ||
 	    !link_band_plan_valid(link, &schedule->band_plan, schedule->frame_index) ||
-	    (sync && (!link->status.paired || schedule->version != ZLRS_PROTO_VERSION ||
+	    (sync && (!link->status.paired || schedule->version != protocol_version(link) ||
 		      schedule->profile != link->status.cfg.profile))) {
 		return false;
 	}
@@ -484,7 +492,7 @@ uint16_t link_build_handshake(zlrs_link_t *link, uint8_t type)
 		link->status.band_plan.phy =
 			link->status.cfg.region == ZLRS_REGION_ISM2400 ? link->status.cfg.phy : 0U;
 		frame.body.schedule = (zlrs_schedule_frame_t){
-			.version = ZLRS_PROTO_VERSION,
+			.version = protocol_version(link),
 			.profile = link->status.cfg.profile,
 			.hop_index = link->status.fhss.index,
 			.nonce = type == ZLRS_PKT_SYNC ? link->status.sess_nonce_leader

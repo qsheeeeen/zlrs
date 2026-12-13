@@ -70,6 +70,9 @@ void link_set_state(zlrs_link_t *link, zlrs_link_state_t state, uint32_t now_ms)
 	}
 
 	link->status.state = state;
+	link->grant_slots = 0U;
+	link->offer_slot = false;
+	link->arq_cursor = 0U;
 	link->state_ms = now_ms;
 	if (link->ev.on_state != NULL) {
 		link->ev.on_state(link->ev.ctx, state);
@@ -187,6 +190,10 @@ static bool handle_rx(zlrs_link_t *link, uint16_t len, uint32_t now_ms)
 								     : ZLRS_PKT_DATA_L2F)) {
 		return false;
 	}
+	if (frame.body.data.header.burst != link->status.cfg.burst) {
+		link->status.stats.rx_bad_frame++;
+		return false;
+	}
 	if (frame.seq <= link->last_rx_seq) {
 		link->status.stats.rx_dup++;
 		return false;
@@ -253,6 +260,18 @@ void link_plan_tx(const zlrs_link_t *link, zlrs_link_plan_t *plan, uint8_t type,
 	       ZLRS_SYNC_WORD_LEN);
 }
 
+static bool assigned_tx(const zlrs_link_t *link, uint8_t slot, uint8_t grant_slots)
+{
+	const bool normal =
+		(link->status.cfg.role == ZLRS_ROLE_LEADER) == (slot == ZLRS_SLOT_DATA_A);
+	return normal != (grant_slots == 1U);
+}
+
+bool zlrs_link_next_tx_slot(const zlrs_link_t *link, uint8_t slot)
+{
+	return assigned_tx(link, slot, link->grant_slots ? link->grant_slots - 1U : 0U);
+}
+
 void zlrs_link_plan(const zlrs_link_t *link, zlrs_link_plan_t *plan)
 {
 	*plan = (zlrs_link_plan_t){.frame_index = link->status.frame_index,
@@ -272,10 +291,9 @@ void zlrs_link_plan(const zlrs_link_t *link, zlrs_link_plan_t *plan)
 	}
 	const bool leader = link->status.cfg.role == ZLRS_ROLE_LEADER;
 	const uint32_t now_ms = link->slot_ms;
-	if (leader != (link->slot == ZLRS_SLOT_DATA_A)) {
+	if (!assigned_tx(link, link->slot, link->grant_slots)) {
 		const bool sync_channel =
 			searching ||
-			(leader && (uint32_t)(now_ms - link->state_ms) < ZLRS_SESS_CONFIRM_MS) ||
 			(!leader && link->status.cfg.resync_every_n > 0U &&
 			 (uint32_t)(link->status.frame_index - link->status.last_rx_frame) >
 				 2U * link->status.cfg.resync_every_n);
@@ -309,25 +327,29 @@ void zlrs_link_plan(const zlrs_link_t *link, zlrs_link_plan_t *plan)
 		link_plan_tx(link, plan, data_type, 0U);
 		return;
 	}
-	if (leader && (link->status.sess_cfm_due || sync_frame(link) ||
-		       ((link->status.radio_acquiring || link->band_announced) && sync_due))) {
+	if (leader && link->slot == ZLRS_SLOT_DATA_A &&
+	    (link->status.sess_cfm_due || sync_frame(link) ||
+	     ((link->status.radio_acquiring || link->band_announced) && sync_due))) {
 		link_plan_tx(link, plan,
 			     link->status.sess_cfm_due && !sync_due ? ZLRS_PKT_SESS_CFM
 								    : ZLRS_PKT_SYNC,
 			     0U);
 		return;
 	}
-	const bool retry = link->status.cfg.arq && link_arq_retry_due(link, now_ms);
-	const bool waiting = link->status.cfg.arq && link->status.arq_used && !retry;
-	const bool queued = !waiting && link->tx_packet_count != 0U;
+	/* In v14 each RX opportunity closes a burst. Until then transmit consecutive
+	 * retained packets, never more than one window ahead of the last ACK. */
+	const bool waiting = link->status.cfg.burst
+				     ? link->arq_cursor >= ZLRS_ARQ_WINDOW
+				     : link->status.cfg.arq && link->status.arq_used &&
+					       !link_arq_retry_due(link, now_ms);
+	const uint16_t queued_len = waiting ? 0U : link_next_data_len(link);
 	const bool heartbeat =
 		link->status.cfg.arq &&
 		(link->status.arq_ack_pending || (link->status.cfg.feedback_period_ms > 0U &&
 						  (uint32_t)(now_ms - link->last_feedback_tx_ms) >=
 							  link->status.cfg.feedback_period_ms));
-	if (queued || heartbeat) {
-		link_plan_tx(link, plan, data_type,
-			     queued ? link->tx_packets[link->queue_head].len : 0U);
+	if (queued_len || heartbeat) {
+		link_plan_tx(link, plan, data_type, queued_len);
 	}
 	plan->arq_wait = waiting;
 }
@@ -371,6 +393,7 @@ void zlrs_link_init(zlrs_link_t *link, const zlrs_link_cfg_t *cfg,
 {
 	memset(link, 0, sizeof(*link));
 	link->status.cfg = *cfg;
+	link->status.cfg.burst = cfg->burst && cfg->arq && cfg->profile == ZLRS_PROFILE_P1;
 	const uint16_t max_frame = cfg->automatic_band || zlrs_phys[cfg->phy].lora_sf != 0U
 					   ? ZLRS_LORA_FRAME_MAX_LEN
 					   : ZLRS_FRAME_MAX_LEN;
@@ -419,6 +442,9 @@ void link_adopt_band_plan(zlrs_link_t *link, const zlrs_band_plan_t *plan)
 
 void zlrs_link_acquire_radio(zlrs_link_t *link, uint32_t now_ms)
 {
+	link->grant_slots = 0U;
+	link->offer_slot = false;
+	link->arq_cursor = 0U;
 	link->status.band_plan = (zlrs_band_plan_t){
 		.region = link->status.cfg.region,
 		.automatic = link->status.cfg.automatic_band,
@@ -471,6 +497,7 @@ bool zlrs_link_reconfigure_radio(zlrs_link_t *link, const zlrs_link_cfg_t *cfg, 
 	if (link->status.busy || cfg->region >= ZLRS_REGION_COUNT ||
 	    cfg->role != link->status.cfg.role || cfg->profile != link->status.cfg.profile ||
 	    cfg->arq != link->status.cfg.arq || cfg->data_mtu != link->status.cfg.data_mtu ||
+	    cfg->burst != link->status.cfg.burst ||
 	    cfg->automatic_band != link->status.cfg.automatic_band) {
 		return false;
 	}
@@ -484,11 +511,24 @@ bool zlrs_link_reconfigure_radio(zlrs_link_t *link, const zlrs_link_cfg_t *cfg, 
 	return true;
 }
 
+static void advance_grant(zlrs_link_t *link, uint8_t slot)
+{
+	if (link->grant_slots) {
+		link->grant_slots--;
+	}
+	/* Go back to the first unacknowledged packet after each receive opportunity,
+	 * even if the ACK was lost or the slot was skipped. */
+	if (link->arq_cursor && !assigned_tx(link, slot, link->grant_slots)) {
+		link->arq_cursor = 0U;
+	}
+}
+
 bool zlrs_link_advance_slot(zlrs_link_t *link, uint8_t slot, uint32_t now_ms)
 {
 	if (link->status.busy || slot >= ZLRS_SLOT_COUNT) {
 		return false;
 	}
+	advance_grant(link, slot);
 	link->slot = slot;
 	link->slot_ms = now_ms;
 	if (link->tx_seq == UINT32_MAX && (link->status.state == ZLRS_STATE_CONNECTED ||
@@ -525,6 +565,7 @@ bool zlrs_link_advance_slot(zlrs_link_t *link, uint8_t slot, uint32_t now_ms)
 
 void zlrs_link_skip_slot(zlrs_link_t *link, uint8_t slot)
 {
+	advance_grant(link, slot);
 	link->slot = slot;
 	if (slot == ZLRS_SLOT_DATA_A) {
 		link->status.frame_index++;
@@ -536,6 +577,13 @@ void zlrs_link_skip_frames(zlrs_link_t *link, uint32_t frames)
 {
 	if (frames == 0U) {
 		return;
+	}
+	if (frames == 1U) {
+		advance_grant(link, ZLRS_SLOT_DATA_A);
+		advance_grant(link, ZLRS_SLOT_DATA_B);
+	} else {
+		link->grant_slots = 0U;
+		link->arq_cursor = 0U;
 	}
 	link->slot = ZLRS_SLOT_DATA_B;
 	link->status.frame_index += frames;
@@ -556,6 +604,9 @@ void zlrs_link_tx_started(zlrs_link_t *link, uint32_t now_ms)
 	}
 	if (type <= ZLRS_PKT_DATA_F2L && link->status.cfg.arq &&
 	    link->req.size > ZLRS_DATA_HEADROOM + zlrs_profile_tag_len(link->status.cfg.profile)) {
+		if (link->status.cfg.burst && link->arq_cursor == link->status.arq_used) {
+			link->window_first_ms[link->status.arq_used++] = now_ms;
+		}
 		if (!link->arq_launched) {
 			link->arq_first_sent_ms = now_ms;
 		}

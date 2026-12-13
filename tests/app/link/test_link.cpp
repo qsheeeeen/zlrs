@@ -522,6 +522,169 @@ static void connect_saved(sim_t *sim, zlrs_profile_t profile)
 	zassert_true(both_connected(sim));
 }
 
+ZTEST(Link, test_BurstLendsOneSlotAndAcknowledgesThreePackets)
+{
+	for (bool reverse : {false, true}) {
+		sim_init(&sim);
+		for (auto node : {&sim.leader, &sim.follower}) {
+			node->link.status.cfg.burst = true;
+			node->link.status.cfg.resync_every_n = 0;
+		}
+		connect_saved(&sim, ZLRS_PROFILE_P1);
+		auto &tx = (reverse ? sim.follower : sim.leader).link;
+		auto &rx = reverse ? sim.leader : sim.follower;
+		uint8_t bytes[128 * 24 + 17];
+		for (size_t i = 0; i < sizeof(bytes); i++) {
+			bytes[i] = i ^ (i >> 8);
+		}
+		zassert_equal(zlrs_test_write(&tx, bytes, sizeof(bytes)), sizeof(bytes));
+		uint8_t peak = 0;
+		for (int i = 0; i < 40; i++) {
+			sim_slot(&sim, i % 2);
+			sim.now_ms += 3;
+			peak = MAX(peak, tx.status.arq_used);
+			zassert_true(tx.status.arq_used <= ZLRS_ARQ_WINDOW);
+		}
+		zassert_equal(peak, ZLRS_ARQ_WINDOW);
+		zassert_equal(tx.status.queue_count, 0);
+		zassert_equal(tx.status.stats.tx_ack_entries, 25);
+		zassert_equal(tx.status.stats.tx_retries, 0);
+		zassert_equal(rx.received_len, sizeof(bytes));
+		zassert_mem_equal(rx.received, bytes, sizeof(bytes));
+	}
+}
+
+ZTEST(Link, test_BurstLossBackpressureAndSequenceWrap)
+{
+	sim_init(&sim);
+	for (auto node : {&sim.leader, &sim.follower}) {
+		node->link.status.cfg.burst = true;
+		node->link.status.cfg.data_mtu = 23;
+	}
+	connect_saved(&sim, ZLRS_PROFILE_P1);
+	uint8_t bytes[4093];
+	for (size_t i = 0; i < sizeof(bytes); i++) {
+		bytes[i] = i ^ (i >> 8);
+	}
+	unsigned int sent = 0;
+	for (unsigned int i = 0; i < 500; i++) {
+		sent += zlrs_test_write(&sim.leader.link, bytes + sent, sizeof(bytes) - sent);
+		sim.follower.blocked = i >= 22 && i < 37;
+		sim.drop_follower = i % 11 == 1;
+		sim.drop_leader = i % 13 == 4;
+		sim.fail_leader = i % 17 == 6;
+		sim.corrupt_air = i % 19 == 7;
+		sim.duplicate_air = i % 7 == 2;
+		sim_frame(&sim);
+		zassert_true(sim.leader.link.status.arq_used <= ZLRS_ARQ_WINDOW);
+		zassert_true(sim.follower.received_len <= sent);
+		zassert_mem_equal(sim.follower.received, bytes, sim.follower.received_len);
+	}
+	zassert_equal(sent, sizeof(bytes));
+	zassert_equal(sim.follower.received_len, sent);
+	zassert_equal(sim.leader.link.status.queue_count, 0);
+	zassert_true(sim.leader.link.status.stats.tx_retries > 0);
+}
+
+ZTEST(Link, test_BurstPartialAckRewindsOnlyTheMissingSuffix)
+{
+	sim_init(&sim);
+	for (auto node : {&sim.leader, &sim.follower}) {
+		node->link.status.cfg.burst = true;
+		node->link.status.cfg.resync_every_n = 0;
+	}
+	connect_saved(&sim, ZLRS_PROFILE_P1);
+	auto &tx = sim.leader.link;
+	uint8_t bytes[128 * 4] = {};
+	for (size_t i = 0; i < sizeof(bytes); i++) {
+		bytes[i] = i / 128;
+	}
+	zassert_equal(zlrs_test_write(&tx, bytes, sizeof(bytes)), sizeof(bytes));
+	sim_frame(&sim); /* First successful ACK grants the following B slot. */
+	zassert_equal(tx.grant_slots, 3);
+	sim_slot(&sim, ZLRS_SLOT_DATA_A);
+	sim.drop_leader = 1;
+	sim_slot(&sim, ZLRS_SLOT_DATA_B);
+	sim_slot(&sim, ZLRS_SLOT_DATA_A);
+	zassert_equal(tx.status.arq_used, 3);
+	zassert_equal(sim.follower.received_len, 256);
+	/* A cumulative ACK beyond the last launch cannot release anything. */
+	zlrs_data_view_t bogus = {};
+	bogus.header.ack = 5;
+	link_handle_data(&tx, &bogus, sim.now_ms);
+	zassert_equal(tx.status.arq_used, 3);
+	sim_slot(&sim, ZLRS_SLOT_DATA_B);
+	zassert_equal(tx.status.arq_used, 2);
+	zassert_equal(tx.status.arq_seq, 2);
+	zassert_equal(tx.status.queue_count, 256);
+	for (int i = 0; i < 5; i++) {
+		sim_frame(&sim);
+	}
+	zassert_equal(tx.status.queue_count, 0);
+	zassert_equal(sim.follower.received_len, sizeof(bytes));
+	zassert_mem_equal(sim.follower.received, bytes, sizeof(bytes));
+}
+
+ZTEST(Link, test_LostGrantExpiresEvenWhenBothSlotsAreSkipped)
+{
+	sim_init(&sim);
+	auto &tx = sim.leader.link;
+	auto &rx = sim.follower.link;
+	tx.status.cfg.burst = rx.status.cfg.burst = true;
+	connect_saved(&sim, ZLRS_PROFILE_P1);
+	uint8_t bytes[256] = {};
+	zassert_equal(zlrs_test_write(&tx, bytes, sizeof(bytes)), sizeof(bytes));
+	sim.drop_follower = 1;
+	sim_frame(&sim);
+	zassert_equal(tx.grant_slots, 0);
+	zassert_equal(rx.grant_slots, 3);
+	zlrs_link_skip_frames(&tx, 1);
+	zlrs_link_skip_frames(&rx, 1);
+	zassert_true(zlrs_link_next_tx_slot(&tx, ZLRS_SLOT_DATA_A));
+	zassert_false(zlrs_link_next_tx_slot(&rx, ZLRS_SLOT_DATA_A));
+	for (int i = 0; i < 6; i++) {
+		sim_frame(&sim);
+	}
+	zassert_equal(tx.status.queue_count, 0);
+	zassert_equal(sim.follower.received_len, sizeof(bytes));
+}
+
+ZTEST(Link, test_RecentReplyKeepsTheNextReturnSlot)
+{
+	sim_init(&sim);
+	auto &tx = sim.leader.link;
+	auto &rx = sim.follower.link;
+	tx.status.cfg.burst = rx.status.cfg.burst = true;
+	tx.status.cfg.resync_every_n = rx.status.cfg.resync_every_n = 0;
+	connect_saved(&sim, ZLRS_PROFILE_P1);
+	uint8_t bytes[384] = {};
+	zassert_equal(zlrs_test_write(&tx, bytes, sizeof(bytes)), sizeof(bytes));
+	zassert_equal(zlrs_test_write(&rx, bytes, 1), 1);
+	sim_frame(&sim);
+	zassert_equal(sim.leader.received_len, 1);
+	sim_frame(&sim);
+	zassert_equal(rx.grant_slots, 0);
+	zassert_equal(tx.grant_slots, 0);
+	sim.now_ms += 100;
+	sim_frame(&sim);
+	zassert_equal(rx.grant_slots, 3);
+	zassert_equal(tx.grant_slots, 3);
+}
+
+ZTEST(Link, test_BurstVersionMismatchDoesNotEstablishSession)
+{
+	sim_init(&sim);
+	sim.leader.link.status.cfg.burst = true;
+	const uint8_t salt[ZLRS_PAIR_SALT_LEN] = {};
+	boot_paired_link(&sim.leader.link, sim.follower.link.status.dev_id, salt, 0U);
+	boot_paired_link(&sim.follower.link, sim.leader.link.status.dev_id, salt, 0U);
+	for (int i = 0; i < 200; i++) {
+		sim_frame(&sim);
+	}
+	zassert_false(sim.leader.link.status.session_valid);
+	zassert_false(sim.follower.link.status.session_valid);
+}
+
 using LinkProfilesParam = zlrs_profile_t;
 
 static const LinkProfilesParam LinkProfiles_values[] = {
@@ -1593,27 +1756,29 @@ ZTEST_P(LinkProfiles, test_DuplexDataAcknowledgedInTheNextSlot)
 ZTEST_INSTANTIATE_TEST_SUITE_P(cases, LinkProfiles, test_DuplexDataAcknowledgedInTheNextSlot,
 			       LinkProfiles_params);
 
-using StreamFaultsParam = std::tuple<zlrs_profile_t, uint32_t>;
+using StreamFaultsParam = std::tuple<zlrs_profile_t, uint32_t, bool>;
 
 static const StreamFaultsParam StreamFaults_values[] = {
-	std::make_tuple(ZLRS_PROFILE_P0, 0x12345678U),
-	std::make_tuple(ZLRS_PROFILE_P0, 0x87654321U),
-	std::make_tuple(ZLRS_PROFILE_P0, 0x9e3779b9U),
-	std::make_tuple(ZLRS_PROFILE_P1, 0x12345678U),
-	std::make_tuple(ZLRS_PROFILE_P1, 0x87654321U),
-	std::make_tuple(ZLRS_PROFILE_P1, 0x9e3779b9U),
+	std::make_tuple(ZLRS_PROFILE_P0, 0x12345678U, false),
+	std::make_tuple(ZLRS_PROFILE_P0, 0x87654321U, false),
+	std::make_tuple(ZLRS_PROFILE_P0, 0x9e3779b9U, false),
+	std::make_tuple(ZLRS_PROFILE_P1, 0x12345678U, false),
+	std::make_tuple(ZLRS_PROFILE_P1, 0x87654321U, false),
+	std::make_tuple(ZLRS_PROFILE_P1, 0x9e3779b9U, false),
+	std::make_tuple(ZLRS_PROFILE_P1, 0x9e3779b9U, true),
 };
 
 static const char *const StreamFaults_names[] = {"P0Seed305419896",  "P0Seed2271560481",
 						 "P0Seed2654435769", "P1Seed305419896",
-						 "P1Seed2271560481", "P1Seed2654435769"};
+						 "P1Seed2271560481", "P1Seed2654435769", "Burst"};
 static constexpr auto StreamFaults_params = named_cases<StreamFaults_values, StreamFaults_names>();
 
 ZTEST_P(StreamFaults, test_DuplexStreamMatchesReferenceUnderFaultSequences)
 {
 	const auto param = ZTEST_GET_PARAM(StreamFaultsParam);
 	sim_init(&sim);
-	const auto [profile, seed] = param;
+	const auto [profile, seed, burst] = param;
+	sim.leader.link.status.cfg.burst = sim.follower.link.status.cfg.burst = burst;
 	TC_PRINT("stream seed=%u\n", seed);
 	sim.now_ms = UINT32_MAX - 1000;
 	connect_saved(&sim, profile);

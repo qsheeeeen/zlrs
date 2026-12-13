@@ -22,6 +22,7 @@ void zlrs_link_tx_commit(zlrs_link_t *link, uint16_t written);
 /* Complete the immutable DATA attempt and retire best-effort bytes on success. */
 void link_complete_data(zlrs_link_t *link, bool success, uint32_t now_ms);
 
+uint16_t link_next_data_len(const zlrs_link_t *link);
 bool link_arq_retry_due(const zlrs_link_t *link, uint32_t now_ms);
 
 /* Build the selected payload in place; the link owner submits the planned radio request. */

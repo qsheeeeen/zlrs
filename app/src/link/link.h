@@ -75,6 +75,7 @@ typedef struct {
 	 */
 	uint16_t resync_every_n;
 	bool automatic_band;
+	bool burst; /* v14, authenticated cumulative ACKs */
 } zlrs_link_cfg_t;
 
 typedef struct {
@@ -95,7 +96,7 @@ typedef struct {
 	uint32_t tx_data_bytes; /* User bytes on air, including retransmissions. */
 	uint32_t tx_full_data_frames;
 	uint32_t tx_ack_only_frames;
-	/* ACK coverage, confirmation delay and stop-and-wait pressure. */
+	/* ACK coverage, confirmation delay and time spent waiting for ACKs. */
 	uint32_t tx_data_ack_frames;
 	uint32_t tx_arq_wait_stalls;
 	zlrs_timing_t tx_retry_age_ms;
@@ -164,7 +165,8 @@ typedef struct {
 	bool sealed;
 } zlrs_tx_packet_t;
 
-/* Stop-and-wait ARQ: one DATA packet awaiting acknowledgment in each direction. */
+/* One normal TX, one borrowed TX and one normal TX before the next ACK. */
+#define ZLRS_ARQ_WINDOW      3U
 #define ZLRS_ARQ_TIMEOUT_MS  30U
 /* Count long retry runs for diagnostics; continue retransmitting without resetting progress. */
 #define ZLRS_ARQ_MAX_RETRIES 64U
@@ -286,7 +288,7 @@ typedef struct {
 	bool band_announced;
 
 	/* Packet FIFO: storage is partitioned into aligned slots at the configured MTU.
-	 * Only the head is sealed; the successor remains appendable until selected. */
+	 * All packets in flight are sealed. Only the unsealed tail is appendable. */
 	alignas(uint32_t) uint8_t tx_storage[ZLRS_LINK_TX_STORAGE_LEN];
 	zlrs_tx_packet_t tx_packets[ZLRS_LINK_TX_PACKETS];
 	uint16_t tx_packet_count;
@@ -296,7 +298,14 @@ typedef struct {
 	uint16_t tx_claim_index;
 	uint16_t queue_head; /* Packet index, not a byte offset. */
 
-	/* ARQ sender: one packet retained until the peer ACK bit changes. */
+	/* v14 Go-Back-N. Offsets are relative to queue_head until the next RX. */
+	uint8_t arq_cursor;
+	uint32_t window_first_ms[ZLRS_ARQ_WINDOW];
+	/* Countdown including the current slot. A grant reverses exactly one slot. */
+	uint8_t grant_slots;
+	bool offer_slot;
+	uint32_t last_payload_ms;
+	/* v13 retains one packet until the peer ACK bit changes. */
 	uint32_t arq_first_sent_ms;
 	/* Retransmissions preserve the data sequence and payload. */
 	bool arq_launched;     /* At least one attempt reached SET_TX. */
@@ -305,7 +314,7 @@ typedef struct {
 	uint32_t arq_sent_ms;
 	uint32_t last_feedback_tx_ms;
 	bool peer_lq_toggle;
-	/* ARQ receiver: last accepted data sequence determines the ACK toggle. */
+	/* ARQ receiver: ACK encodes the next expected sequence modulo 2 or 16. */
 	bool arq_rx_started;
 
 	/* Small control/empty-DATA scratch and independently owned RX storage. */
@@ -339,6 +348,7 @@ bool zlrs_link_radio_captured(zlrs_link_t *link);
 
 /* Advance the assigned slot once, then inspect a read-only operation plan.
  * Selection/finalization run in the owner without intervening link mutations. */
+bool zlrs_link_next_tx_slot(const zlrs_link_t *link, uint8_t slot);
 bool zlrs_link_advance_slot(zlrs_link_t *link, uint8_t slot, uint32_t now_ms);
 void zlrs_link_plan(const zlrs_link_t *link, zlrs_link_plan_t *plan);
 const zlrs_radio_req_t *zlrs_link_finalize(zlrs_link_t *link, const zlrs_link_plan_t *plan);

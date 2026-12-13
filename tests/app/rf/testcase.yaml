@@ -6,12 +6,13 @@ common:
   timeout: 120
 tests:
   zlrs.rf.fixed_24_leader: {}
-  zlrs.rf.throughput_fixed_24:
+  zlrs.rf.stop_wait_fixed_24:
+    extra_configs:
+      - CONFIG_ZLRS_APP_BURST=n
+  zlrs.rf.stop_wait_auto:
+    extra_configs:
+      - CONFIG_ZLRS_APP_BURST=n
     extra_args:
-      - EXTRA_CONF_FILE=../../../app/throughput.conf
-  zlrs.rf.throughput_auto:
-    extra_args:
-      - EXTRA_CONF_FILE=../../../app/throughput.conf
       - RF_TEST_BAND_AUTO=ON
       - RF_TEST_ROLE_FOLLOWER=ON
   zlrs.rf.fixed_24_follower:

@@ -35,6 +35,14 @@ static uint8_t *link_packet_bytes(zlrs_link_t *link, uint16_t index)
 	return &link->tx_storage[index * packet_stride(link->tx_pool_mtu)];
 }
 
+uint16_t link_next_data_len(const zlrs_link_t *link)
+{
+	if (link->arq_cursor >= link->tx_packet_count) {
+		return 0U;
+	}
+	return link->tx_packets[packet_index(link, link->arq_cursor)].len;
+}
+
 static void link_release_data(zlrs_link_t *link)
 {
 	__ASSERT_NO_MSG(link->tx_packet_count != 0U);
@@ -132,6 +140,11 @@ void link_complete_data(zlrs_link_t *link, bool success, uint32_t now_ms)
 		return;
 	}
 	link->status.arq_ack_pending = false;
+	link->offer_slot = false;
+	if (link->status.cfg.burst && data_len != 0U) {
+		link->arq_cursor++;
+		link->last_payload_ms = link->slot_ms;
+	}
 	link->sess_ack_due = false;
 	link->last_feedback_tx_ms = now_ms;
 	if (data_len == 0U) {
@@ -150,8 +163,8 @@ void link_complete_data(zlrs_link_t *link, bool success, uint32_t now_ms)
 static void arq_commit_ack(zlrs_link_t *link)
 {
 	link_release_data(link);
-	link->status.arq_used = 0U;
-	link->arq_launched = false;
+	link->status.arq_used--;
+	link->arq_launched = link->status.arq_used != 0U;
 	link->arq_local_failed = false;
 	link->status.arq_seq = (uint8_t)((link->status.arq_seq + 1U) & ZLRS_DATA_SEQ_MASK);
 	link->arq_retries = 0U;
@@ -162,14 +175,28 @@ static void arq_commit_ack(zlrs_link_t *link)
 static uint16_t encode_data(zlrs_link_t *link, uint8_t *buf, uint16_t len, uint8_t seq)
 {
 	const int16_t rssi = link->status.stats.last_rssi;
+	const zlrs_link_cfg_t *cfg = &link->status.cfg;
+	const uint8_t ack = cfg->arq && link->arq_rx_started ? link->status.arq_rx_seq + 1U : 0U;
+	/* Only lend an otherwise empty slot. A missing grant leaves two listeners,
+	 * never two transmitters. The slot after that resumes the normal schedule. */
+	const bool grant =
+		cfg->burst && !len && !link->tx_packet_count && link->offer_slot &&
+		!link->grant_slots &&
+		/* Preserve the return path while either side has interactive traffic. */
+		(!link->last_payload_ms ||
+		 (uint32_t)(link->slot_ms - link->last_payload_ms) >= 100U) &&
+		!link->status.radio_acquiring && !link->status.band_plan.switch_frame &&
+		cfg->region == ZLRS_REGION_ISM2400 && !zlrs_phys[cfg->phy].lora_sf &&
+		(!cfg->resync_every_n || (link->status.frame_index + 1U) % cfg->resync_every_n);
 	zlrs_frame_t frame = {
 		.type = link->status.cfg.role == ZLRS_ROLE_LEADER ? ZLRS_PKT_DATA_L2F
 								  : ZLRS_PKT_DATA_F2L,
 		.body.data.header =
 			{
 				.data_seq = seq,
-				.ack = link->status.cfg.arq && link->arq_rx_started &&
-				       ((link->status.arq_rx_seq + 1U) & 1U) != 0U,
+				.ack = ack & (cfg->burst ? ZLRS_BURST_ACK_MASK : 1U),
+				.grant = grant,
+				.burst = cfg->burst,
 				.rssi_magnitude =
 					rssi < 0 ? (uint8_t)(-rssi > 255 ? 255 : -rssi) : 0U,
 				.lq_percent = link->status.stats.lq_percent,
@@ -177,7 +204,11 @@ static uint16_t encode_data(zlrs_link_t *link, uint8_t *buf, uint16_t len, uint8
 			},
 		.seq = link->tx_seq,
 	};
-	return link_build_frame(link, &frame, buf, len);
+	const uint16_t size = link_build_frame(link, &frame, buf, len);
+	if (grant && size) {
+		link->grant_slots = 3U;
+	}
+	return size;
 }
 
 bool link_arq_retry_due(const zlrs_link_t *link, uint32_t now_ms)
@@ -194,11 +225,10 @@ uint8_t *link_build_data(zlrs_link_t *link, uint16_t data_len, uint16_t *size)
 {
 	uint8_t *buf = link->tx_buf;
 	if (data_len != 0U) {
-		if (link->tx_packet_count == 0U ||
-		    data_len != link->tx_packets[link->queue_head].len) {
+		if (link->arq_cursor >= ZLRS_ARQ_WINDOW || data_len != link_next_data_len(link)) {
 			return NULL;
 		}
-		if (link->status.cfg.arq && link->status.arq_used != 0U) {
+		if (link->status.cfg.arq && link->arq_cursor < link->status.arq_used) {
 			if (link->arq_retries >= ZLRS_ARQ_MAX_RETRIES) {
 				link->arq_retries = 0U;
 				link->status.stats.tx_arq_retry_runs++;
@@ -209,17 +239,20 @@ uint8_t *link_build_data(zlrs_link_t *link, uint16_t data_len, uint16_t *size)
 					   link->arq_launched ? link->slot_ms - link->arq_sent_ms
 							      : 0U);
 		}
-		buf = link_packet_bytes(link, link->queue_head);
+		buf = link_packet_bytes(link, packet_index(link, link->arq_cursor));
 	}
 	*size = encode_data(link, buf, data_len,
-			    link->status.cfg.arq || data_len == 0U ? link->status.arq_seq : 0U);
+			    link->status.cfg.arq || data_len == 0U
+				    ? (link->status.arq_seq + link->arq_cursor) & ZLRS_DATA_SEQ_MASK
+				    : 0U);
 	if (*size == 0U) {
 		return NULL;
 	}
 	if (data_len != 0U) {
-		link->tx_packets[link->queue_head].sealed = true;
+		link->tx_packets[packet_index(link, link->arq_cursor)].sealed = true;
 		link->arq_local_failed = false;
-		if (link->status.cfg.arq && link->status.arq_used == 0U) {
+		if (link->status.cfg.arq && !link->status.cfg.burst &&
+		    link->status.arq_used == 0U) {
 			link->arq_launched = false;
 			link->status.arq_used = 1U;
 			link->arq_retries = 0U;
@@ -228,18 +261,27 @@ uint8_t *link_build_data(zlrs_link_t *link, uint16_t data_len, uint16_t *size)
 	return buf;
 }
 
-static void handle_ack_bit(zlrs_link_t *link, bool bit, uint32_t now_ms)
+static void handle_ack(zlrs_link_t *link, uint8_t ack, uint32_t now_ms)
 {
-	if (link->status.arq_used == 0U || !link->arq_launched ||
-	    bit != (((link->status.arq_seq + 1U) & 1U) != 0U)) {
+	const uint8_t mask = link->status.cfg.burst ? ZLRS_BURST_ACK_MASK : 1U;
+	const uint8_t count = (ack - link->status.arq_seq) & mask;
+	if (!count || count > link->status.arq_used || !link->arq_launched) {
 		return;
 	}
-	const int32_t elapsed = (int32_t)(now_ms - link->arq_first_sent_ms);
-	const uint32_t delay = elapsed > 0 ? (uint32_t)elapsed : 0U;
-	zlrs_timing_record(&link->status.stats.tx_ack_delay_ms, delay);
-	link->status.stats.tx_ack_delay_ms_sum += delay;
-	link->status.stats.tx_ack_entries++;
-	arq_commit_ack(link);
+	for (uint8_t i = 0; i < count; i++) {
+		const uint32_t sent =
+			link->status.cfg.burst ? link->window_first_ms[i] : link->arq_first_sent_ms;
+		const int32_t elapsed = (int32_t)(now_ms - sent);
+		const uint32_t delay = elapsed > 0 ? (uint32_t)elapsed : 0U;
+		zlrs_timing_record(&link->status.stats.tx_ack_delay_ms, delay);
+		link->status.stats.tx_ack_delay_ms_sum += delay;
+		link->status.stats.tx_ack_entries++;
+		arq_commit_ack(link);
+	}
+	for (uint8_t i = 0; i < link->status.arq_used; i++) {
+		link->window_first_ms[i] = link->window_first_ms[i + count];
+	}
+	link->arq_cursor = 0U;
 	link->arq_sent_ms = now_ms;
 }
 
@@ -253,7 +295,10 @@ void link_handle_data(zlrs_link_t *link, const zlrs_data_view_t *view, uint32_t 
 	const zlrs_data_header_t *const data = &view->header;
 	const uint16_t data_len = view->len;
 	if (link->status.cfg.arq) {
-		handle_ack_bit(link, data->ack != 0U, now_ms);
+		handle_ack(link, data->ack, now_ms);
+		if (link->status.cfg.burst && data->grant && !link->grant_slots) {
+			link->grant_slots = 3U;
+		}
 	}
 	if (data->rssi_magnitude != 0U) {
 		const uint32_t gap_ms = link->status.cfg.lq_feedback_gap_ms != 0U
@@ -296,6 +341,7 @@ void link_handle_data(zlrs_link_t *link, const zlrs_data_view_t *view, uint32_t 
 			return;
 		}
 		if (deliver_data(link, view->bytes, data_len)) {
+			link->offer_slot = data_len == link->status.cfg.data_mtu;
 			link->arq_rx_started = true;
 			link->status.arq_rx_seq = seq;
 		}

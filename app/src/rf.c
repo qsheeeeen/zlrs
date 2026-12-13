@@ -295,6 +295,7 @@ static void link_config(zlrs_role_t role, zlrs_profile_t profile, bool automatic
 
 		.resync_every_n = resync_every_n,
 		.automatic_band = automatic,
+		.burst = IS_ENABLED(CONFIG_ZLRS_APP_BURST) && profile == ZLRS_PROFILE_P1,
 	};
 	LOG_INF("data %s: mtu=%u frame=%u us rate=%u Hz", subg ? "sub-G" : "2.4G",
 		out->config.data_mtu, period_us, 1000000U / period_us);
@@ -485,7 +486,7 @@ static void run_slot(uint8_t slot, uint32_t next_slot_us)
 	/* A completed RX leaves a safe opportunity to build our next TX immediately.
 	 * RX entry still waits for its own window; searching/pairing retain that rule. */
 	const bool early_tx = link_data.status.state == ZLRS_STATE_CONNECTED &&
-			      ((info->cfg.role == ZLRS_ROLE_LEADER) == (slot == ZLRS_SLOT_DATA_A));
+			      zlrs_link_next_tx_slot(&link_data, slot);
 
 	if (early_tx) {
 		timing = (struct zlrs_slot_timer_wait){.wake_us = zlrs_slot_timer_now_us()};
@@ -607,11 +608,9 @@ static void run_slot(uint8_t slot, uint32_t next_slot_us)
 	if (req->is_tx) {
 		zlrs_link_tx_started(link, zlrs_slot_timer_uptime_ms(zlrs_lr2021_started_us()));
 	}
-	if (!req->is_tx) {
-		/* RX-time work only fills payload storage. RX completion resolves ACK
-		 * and packet identity before the next assigned TX is finalized. */
-		pump_serial();
-	}
+	/* Overlap CDC admission with both directions of the radio transaction.
+	 * Finalized packets stay sealed until completion. Never edit their tags. */
+	pump_serial();
 	/* Window close ends RX waiting, not protocol acceptance of an already received
 	 * frame. FIFO service/authentication may enter the next preparation window.
 	 * The next TX still rechecks its own launch budget before finalization. */

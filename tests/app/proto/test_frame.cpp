@@ -220,4 +220,28 @@ ZTEST(FrameCodec, test_IndependentWireVectorsAndLengthBounds)
 	zexpect_equal(zlrs_profile_tag_len(ZLRS_PROFILE_P1), ZLRS_TAG_LEN);
 }
 
+ZTEST(FrameCodec, test_BurstCumulativeAckAndGrant)
+{
+	uint8_t wire[ZLRS_DATA_HEADROOM + ZLRS_TAG_LEN + 1U] = {};
+	const uint16_t empty = sizeof(wire) - 1U;
+	zlrs_frame_t frame = {.type = ZLRS_PKT_DATA_F2L, .seq = 1U};
+	auto &header = frame.body.data.header;
+	header.grant = true;
+	header.ack = 15;
+	zassert_equal(zlrs_frame_encode(&frame, wire, sizeof(wire), empty, ZLRS_TAG_LEN), 0);
+	header.burst = true;
+	zassert_equal(zlrs_frame_encode(&frame, wire, sizeof(wire), empty, ZLRS_TAG_LEN), empty);
+	zassert_equal(wire[0], 0xf9);
+	zassert_equal(wire[ZLRS_FRAME_HDR_LEN], 1);
+	zlrs_frame_t decoded;
+	zassert_true(zlrs_frame_decode(&decoded, wire, empty, ZLRS_TAG_LEN));
+	zassert_true(decoded.body.data.header.grant);
+	zassert_true(decoded.body.data.header.burst);
+	zassert_equal(decoded.body.data.header.ack, 15);
+	zassert_false(zlrs_frame_decode(&decoded, wire, sizeof(wire), ZLRS_TAG_LEN));
+	zassert_equal(zlrs_frame_encode(&frame, wire, sizeof(wire), sizeof(wire), ZLRS_TAG_LEN), 0);
+	header.ack = 16;
+	zassert_equal(zlrs_frame_encode(&frame, wire, sizeof(wire), empty, ZLRS_TAG_LEN), 0);
+}
+
 ZTEST_SUITE(FrameCodec, NULL, NULL, NULL, NULL, NULL);

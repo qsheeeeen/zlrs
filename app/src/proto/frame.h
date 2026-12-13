@@ -26,6 +26,12 @@ typedef enum {
 #define ZLRS_FRAME_TYPE_MASK    0x07U
 #define ZLRS_SYNC_PROFILE_SHIFT 3U
 #define ZLRS_SYNC_VERSION_SHIFT 4U
+/* Bit 7 marks v14 DATA. Bits 3..5 carry ACK bits 1..3 and bit 6 grants one slot.
+ * Bit zero of the ACK stays in the DATA prefix. v13 leaves all these bits clear. */
+#define ZLRS_BURST_VERSION      14U
+#define ZLRS_BURST_ACK_MASK     0x0fU
+#define ZLRS_DATA_BURST         0x80U
+#define ZLRS_DATA_GRANT         0x40U
 #define ZLRS_DATA_ACK_MASK      0x01U
 #define ZLRS_DATA_SEQ_SHIFT     1U
 #define ZLRS_DATA_SEQ_MASK      0x7FU
@@ -63,7 +69,9 @@ typedef struct {
 /* DATA metadata and a borrowed payload view. Authentication stays in packet storage. */
 typedef struct {
 	uint8_t data_seq;
-	bool ack;
+	uint8_t ack;
+	bool grant;
+	bool burst;
 	uint8_t rssi_magnitude;
 	uint8_t lq_percent;
 	bool lq_toggle;

@@ -9,6 +9,11 @@
 
 #include "trace.h"
 #include <hardware/gpio.h>
+#if defined(CONFIG_ZLRS_APP_FIFO_DMA)
+#include <zephyr/drivers/dma.h>
+#include <zephyr/dt-bindings/dma/rpi-pico-dma-common.h>
+#include <hardware/dma.h>
+#endif
 #include <hardware/structs/spi.h>
 #include <string.h>
 #include <zephyr/dt-bindings/gpio/gpio.h>
@@ -207,6 +212,111 @@ static int late_tx_prepare(uint32_t target_us)
 	return -ETIME;
 }
 
+static spi_hw_t *const launch_spi =
+	(spi_hw_t *)DT_REG_ADDR(DT_BUS(DT_CHOSEN(zephyr_lorawan_transceiver)));
+
+#if defined(CONFIG_ZLRS_APP_FIFO_DMA)
+#define RADIO_NODE     DT_CHOSEN(zephyr_lorawan_transceiver)
+#define SPI_NODE       DT_BUS(RADIO_NODE)
+#define FIFO_TX        DT_DMAS_CELL_BY_NAME(SPI_NODE, tx, channel)
+#define FIFO_RX        DT_DMAS_CELL_BY_NAME(SPI_NODE, rx, channel)
+#define FIFO_DREQ(dir) RPI_PICO_DMA_SLOT_TO_DREQ(DT_DMAS_CELL_BY_NAME(SPI_NODE, dir, slot))
+
+BUILD_ASSERT(FIFO_TX != FIFO_RX);
+BUILD_ASSERT(DT_SAME_NODE(DT_DMAS_CTLR_BY_NAME(SPI_NODE, tx), DT_DMAS_CTLR_BY_NAME(SPI_NODE, rx)));
+
+static int reserve_fifo_dma(void)
+{
+	static const struct device *const dma = DEVICE_DT_GET(DT_DMAS_CTLR_BY_NAME(SPI_NODE, tx));
+	static bool reserved;
+	uint32_t tx = BIT(FIFO_TX);
+	uint32_t rx = BIT(FIFO_RX);
+
+	if (reserved) {
+		return 0;
+	}
+	if (!device_is_ready(dma) || dma_request_channel(dma, &tx) < 0) {
+		return -EBUSY;
+	}
+	if (dma_request_channel(dma, &rx) < 0) {
+		dma_release_channel(dma, FIFO_TX);
+		return -EBUSY;
+	}
+	reserved = true;
+	return 0;
+}
+
+/* The RF owner has exclusive use of this PL022, already configured by the
+ * preceding clear-TX or read-length command. Keep CS asserted across the
+ * two-byte FIFO opcode and payload. Only payload bytes use DMA. */
+static bool fifo_dma(bool write, uint8_t *bytes, uint16_t len)
+{
+	spi_hw_t *spi = launch_spi;
+	const uint32_t cs = DT_SPI_DEV_CS_GPIOS_PIN(RADIO_NODE);
+	uint8_t dummy = 0;
+	dma_channel_config tx = dma_channel_get_default_config(FIFO_TX);
+	dma_channel_config rx = dma_channel_get_default_config(FIFO_RX);
+	if (lr20xx_hal_wakeup(radio.ral.context) != LR20XX_HAL_STATUS_OK ||
+	    (spi->sr & (SPI_SSPSR_BSY_BITS | SPI_SSPSR_RNE_BITS)) ||
+	    !(spi->cr1 & SPI_SSPCR1_SSE_BITS)) {
+		return false;
+	}
+	channel_config_set_transfer_data_size(&tx, DMA_SIZE_8);
+	channel_config_set_transfer_data_size(&rx, DMA_SIZE_8);
+	channel_config_set_dreq(&tx, FIFO_DREQ(tx));
+	channel_config_set_dreq(&rx, FIFO_DREQ(rx));
+	channel_config_set_read_increment(&tx, write);
+	channel_config_set_write_increment(&tx, false);
+	channel_config_set_read_increment(&rx, false);
+	channel_config_set_write_increment(&rx, !write);
+	dma_channel_configure(FIFO_RX, &rx, write ? &dummy : bytes, &spi->dr, len, false);
+	dma_channel_configure(FIFO_TX, &tx, &spi->dr, write ? bytes : &dummy, len, false);
+
+	const uint32_t start = zlrs_slot_timer_now_us();
+	gpio_put(cs, false);
+	spi->dr = 0;
+	spi->dr = write ? 2U : 1U; /* LR20xx WRITE_TX / READ_RX */
+	for (int i = 0; i < 2; i++) {
+		while (!(spi->sr & SPI_SSPSR_RNE_BITS)) {
+			if (zlrs_slot_timer_now_us() - start > 1000U) {
+				gpio_put(cs, true);
+				return false;
+			}
+		}
+		(void)spi->dr;
+	}
+	spi->dmacr = SPI_SSPDMACR_TXDMAE_BITS | SPI_SSPDMACR_RXDMAE_BITS;
+	dma_start_channel_mask(BIT(FIFO_RX) | BIT(FIFO_TX));
+	while (dma_channel_is_busy(FIFO_RX) || dma_channel_is_busy(FIFO_TX) ||
+	       (spi->sr & SPI_SSPSR_BSY_BITS)) {
+		if (zlrs_slot_timer_now_us() - start > 1000U) {
+			spi->dmacr = 0U;
+			dma_channel_abort(FIFO_TX);
+			dma_channel_abort(FIFO_RX);
+			gpio_put(cs, true);
+			return false;
+		}
+	}
+	spi->dmacr = 0U;
+	gpio_put(cs, true);
+	__compiler_memory_barrier();
+	return !(spi->ris & SPI_SSPRIS_RORRIS_BITS) &&
+	       !((dma_hw->ch[FIFO_RX].ctrl_trig | dma_hw->ch[FIFO_TX].ctrl_trig) &
+		 DMA_CH0_CTRL_TRIG_AHB_ERROR_BITS);
+}
+#endif
+
+static bool transfer_fifo(bool write, uint8_t *buf, uint16_t size)
+{
+#if defined(CONFIG_ZLRS_APP_FIFO_DMA)
+	if (size >= 128U) {
+		return fifo_dma(write, buf, size);
+	}
+#endif
+	return (write ? ral_set_pkt_payload(&radio.ral, buf, size)
+		      : ral_get_data_rx_buffer(&radio.ral, buf, size)) == RAL_STATUS_OK;
+}
+
 int zlrs_lr2021_prepare(const zlrs_radio_req_t *req)
 {
 	const uint32_t start = zlrs_slot_timer_now_us();
@@ -278,7 +388,7 @@ int zlrs_lr2021_prepare(const zlrs_radio_req_t *req)
 		ZLRS_TRACE_EVENT("rf_fifo_tx_begin", req->size, 0);
 		if (req->size == 0U || req->size > ZLRS_FRAME_MAX_LEN ||
 		    lr20xx_radio_fifo_clear_tx(radio.ral.context) != LR20XX_STATUS_OK ||
-		    ral_set_pkt_payload(&radio.ral, req->buf, req->size) != RAL_STATUS_OK) {
+		    !transfer_fifo(true, req->buf, req->size)) {
 			diag.tx_fifo_errors++;
 			return -EIO;
 		}
@@ -330,9 +440,6 @@ int zlrs_lr2021_prepare(const zlrs_radio_req_t *req)
 	}
 	return 0;
 }
-
-static spi_hw_t *const launch_spi =
-	(spi_hw_t *)DT_REG_ADDR(DT_BUS(DT_CHOSEN(zephyr_lorawan_transceiver)));
 
 /* Published only after the RAL has completed every SPI/DMA preparation operation.
  * The RF owner blocks while ARMED. The ISR publishes its result before leaving ARMED. */
@@ -477,6 +584,11 @@ int zlrs_lr2021_init(struct k_sem *wake)
 {
 	__ASSERT_NO_MSG(wake != NULL);
 	owner_wake = wake;
+#if defined(CONFIG_ZLRS_APP_FIFO_DMA)
+	if (reserve_fifo_dma() != 0) {
+		return -EBUSY;
+	}
+#endif
 	/* RAL enables 1024-byte FIFOs. Every complete zlrs frame fits; intermediate
 	 * RX threshold events must not obscure the RX_DONE edge or its timestamp. */
 	BUILD_ASSERT(ZLRS_FRAME_MAX_LEN <= RAL_LR20XX_MAX_DATA_FIFO_BYTES);
@@ -649,7 +761,7 @@ bool zlrs_lr2021_process_irq(zlrs_lr2021_result_t *out)
 		if (ral_get_pkt_size(&radio.ral, &len) == RAL_STATUS_OK &&
 		    len <= request->max_rx_size &&
 		    (len == 0U ||
-		     ral_get_data_rx_buffer(&radio.ral, request->buf, len) == RAL_STATUS_OK)) {
+		     transfer_fifo(false, request->buf, len))) {
 			status = 0;
 			diag.rx_packets++;
 			airtime_us = zlrs_phy_airtime_us(request->phy, len);
