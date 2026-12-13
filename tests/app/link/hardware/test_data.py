@@ -8,12 +8,17 @@
 # Usage:
 #   python3 tests/app/link/hardware/test_data.py --leader-port <Leader serial> --follower-port <Follower serial>
 #   python3 tests/app/link/hardware/test_data.py --leader-port /dev/ttyACM0 --follower-port /dev/ttyACM2
+#   python3 tests/app/link/hardware/test_data.py --leader-port COM4 --follower-port COM8 \
+#       --clock-port COM3 --bytes 262144 --chunk-size 1024 --interval-ms 0
 #
 # Serial fragments are resolved against /dev/serial/by-id/*-if00. The test sends distinct
 # deterministic payloads in both directions, checks every received byte and reports JSON
 # throughput. It needs pyserial and devices already running a paired data-link firmware.
+# With --clock-port, smpclient reads peer uptime around each transfer. The aggregate
+# includes management round-trip overhead. Per-direction timings use the host clock.
 
 import argparse
+from contextlib import ExitStack
 import errno
 import glob
 import json
@@ -115,7 +120,7 @@ def drain_stale_input(ports, quiet_s: float = 1.0,
 
 def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: int,
               timeout_s: float, settle_ms: int, report_interval_s: float,
-              show_progress: bool) -> dict:
+              show_progress: bool, uptime_ms=None) -> dict:
     drained, input_quiet = drain_stale_input(ports)
     if show_progress:
         print(f"  pre-test drain: Leader input {format_bytes(drained[0])}, "
@@ -133,8 +138,8 @@ def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: in
     for reader in readers:
         reader.start()
 
+    device_ms = None
     start = time.monotonic()
-    deadline = start + timeout_s
     direction_completed_at = [None, None]
     last_report_at = start
     last_report_counts = [0, 0]
@@ -155,6 +160,11 @@ def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: in
         last_report_counts = counts
 
     try:
+        if uptime_ms:
+            # Only the two status reads bracket the transfer. No polling during DATA.
+            device_start = uptime_ms()
+            start = last_report_at = time.monotonic()
+        deadline = start + timeout_s
         for offset in range(0, count, chunk_size):
             if time.monotonic() >= deadline:
                 raise TimeoutError("round timed out while sending")
@@ -185,8 +195,13 @@ def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: in
                 break
             time.sleep(0.01)
 
-        if all(completed_at is not None for completed_at in direction_completed_at) and settle_ms:
-            stop.wait(min(settle_ms / 1000.0, max(deadline - time.monotonic(), 0.0)))
+        if all(completed_at is not None for completed_at in direction_completed_at):
+            if uptime_ms:
+                device_ms = uptime_ms() - device_start
+                if device_ms <= 0:
+                    errors.append("device clock reset or elapsed time below 1 ms")
+            if settle_ms:
+                stop.wait(min(settle_ms / 1000.0, max(deadline - time.monotonic(), 0.0)))
     except Exception as exc:
         errors.append(str(exc))
     finally:
@@ -221,7 +236,7 @@ def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: in
             "exact": actual == expected_payload,
         }
 
-    return {
+    result = {
         "round": round_no + 1,
         "duration_s": round(duration_s, 3),
         "discarded_before_start": {"at_leader": drained[0], "at_follower": drained[1]},
@@ -231,6 +246,10 @@ def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: in
         "errors": errors,
         "passed": all(direction["exact"] for direction in directions.values()) and not errors,
     }
+    if device_ms is not None and result["passed"]:
+        result["device_ms"] = device_ms
+        result["aggregate_Bps"] = round(2 * count * 1000 / device_ms, 2)
+    return result
 
 
 def configure_parser(parser):
@@ -238,6 +257,8 @@ def configure_parser(parser):
                         help="Leader device data port, path or USB serial-number fragment")
     parser.add_argument("--follower-port", required=True,
                         help="Follower device data port, path or USB serial-number fragment")
+    parser.add_argument("--clock-port", help="also measure aggregate throughput using one peer's "
+                        "management port (if02) and its uptime clock")
     parser.add_argument("--rounds", type=positive_int, default=3)
     parser.add_argument("--bytes", type=positive_int, default=4096, dest="byte_count",
                         help="bytes sent in each direction per round (default: 4096)")
@@ -269,28 +290,33 @@ def main(args=None, parser=None) -> int:
         print("pyserial required: pip install pyserial", file=sys.stderr)
         return 2
 
-    try:
-        leader_path = resolve_port(args.leader_port)
-        follower_path = resolve_port(args.follower_port)
-        if leader_path == follower_path:
-            raise ValueError("Leader and Follower must be different serial ports")
-        ports = []
+    with ExitStack() as resources:
         try:
-            for path in (leader_path, follower_path):
-                ports.append(serial.Serial(path, args.baud, timeout=0.05, write_timeout=3))
-        except Exception:
-            for port in ports:
-                port.close()
-            raise
-    except (OSError, ValueError, serial.SerialException) as exc:
-        print(f"cannot open data ports: {exc}", file=sys.stderr)
-        if (isinstance(exc, PermissionError) or getattr(exc, "errno", None) == errno.EACCES or
-                "permission denied" in str(exc).lower()):
-            print("On Linux/WSL, add your user to dialout with `sudo usermod -aG dialout $USER`, "
-                  "then restart WSL and try again.", file=sys.stderr)
-        return 2
+            leader_path = resolve_port(args.leader_port)
+            follower_path = resolve_port(args.follower_port)
+            if leader_path == follower_path:
+                raise ValueError("Leader and Follower must be different serial ports")
+            uptime_ms = None
+            if args.clock_port:
+                if args.clock_port in (leader_path, follower_path):
+                    raise ValueError("clock port must be a separate management port")
+                sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
+                from zlrs_mgmt import CMD_STATUS, ManagementClient
+                client = resources.enter_context(ManagementClient(args.clock_port, timeout=4))
 
-    try:
+                def uptime_ms():
+                    return client.request(CMD_STATUS)["uptime_ms"]
+
+            ports = [resources.enter_context(serial.Serial(path, args.baud, timeout=0.05, write_timeout=3))
+                     for path in (leader_path, follower_path)]
+        except (ImportError, OSError, ValueError, serial.SerialException) as exc:
+            print(f"cannot open serial ports: {exc}", file=sys.stderr)
+            if (isinstance(exc, PermissionError) or getattr(exc, "errno", None) == errno.EACCES or
+                    "permission denied" in str(exc).lower()):
+                print("On Linux/WSL, add your user to dialout with `sudo usermod -aG dialout $USER`, "
+                      "then restart WSL and try again.", file=sys.stderr)
+            return 2
+
         all_passed = True
         if args.format == "human":
             print(f"ZLRS bidirectional test: {args.byte_count} bytes per direction, "
@@ -300,7 +326,7 @@ def main(args=None, parser=None) -> int:
                 print(f"\nRound {round_no + 1}/{args.rounds}")
             result = run_round(ports, round_no, args.byte_count, args.chunk_size,
                                args.interval_ms, args.timeout, args.settle_ms,
-                               args.report_interval, args.format == "human")
+                               args.report_interval, args.format == "human", uptime_ms)
             if args.format == "json":
                 print(json.dumps(result, sort_keys=True), flush=True)
             else:
@@ -319,6 +345,9 @@ def main(args=None, parser=None) -> int:
                         detail.append("payload prefix matches" if direction["prefix_exact"]
                                       else "payload differs before the end")
                         print(f"           ({', '.join(detail)})")
+                if "device_ms" in result:
+                    print(f"  Both directions on device clock  {result['device_ms']} ms  "
+                          f"{format_rate(2 * args.byte_count, result['device_ms'] / 1000)}")
                 if result["errors"]:
                     print(f"  error: {'; '.join(result['errors'])}")
                 if result["timed_out"]:
@@ -329,9 +358,6 @@ def main(args=None, parser=None) -> int:
             if not result["passed"]:
                 break
         return 0 if all_passed else 1
-    finally:
-        for port in ports:
-            port.close()
 
 
 if __name__ == "__main__":
