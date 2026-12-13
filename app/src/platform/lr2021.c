@@ -247,7 +247,7 @@ static int reserve_fifo_dma(void)
 }
 
 /* The RF owner has exclusive use of this PL022, already configured by the
- * preceding clear-TX or read-length command. Keep CS asserted across the
+ * preceding clear-TX or RX metadata command. Keep CS asserted across the
  * two-byte FIFO opcode and payload. Only payload bytes use DMA. */
 static bool fifo_dma(bool write, uint8_t *bytes, uint16_t len)
 {
@@ -756,12 +756,21 @@ bool zlrs_lr2021_process_irq(zlrs_lr2021_result_t *out)
 	} else if (!request->is_tx && (irq & frame_errors) == 0U && (irq & RAL_IRQ_RX_DONE) != 0U) {
 		const uint32_t read_us = zlrs_slot_timer_now_us();
 
-		/* Read once after modem CRC validation, then let the link verify its tag. */
+		/* FLRC reports the full 16-bit length and RSSI in the same SPI read.
+		 * LoRa's RAL status omits length. Also keep the dedicated length read
+		 * as a fallback if FLRC signal metadata is unavailable. */
 		ZLRS_TRACE_EVENT("rf_fifo_begin", event_us, 0);
-		if (ral_get_pkt_size(&radio.ral, &len) == RAL_STATUS_OK &&
+		const bool lora = zlrs_phys[request->phy].lora_sf != 0U;
+		ral_flrc_rx_pkt_status_t flrc;
+		const bool have_status =
+			!lora && ral_get_flrc_rx_pkt_status(&radio.ral, &flrc) == RAL_STATUS_OK;
+		if (have_status) {
+			len = flrc.packet_length_bytes;
+			rssi = flrc.rssi_avg_in_dbm;
+		}
+		if ((have_status || ral_get_pkt_size(&radio.ral, &len) == RAL_STATUS_OK) &&
 		    len <= request->max_rx_size &&
-		    (len == 0U ||
-		     transfer_fifo(false, request->buf, len))) {
+		    (len == 0U || transfer_fifo(false, request->buf, len))) {
 			status = 0;
 			diag.rx_packets++;
 			airtime_us = zlrs_phy_airtime_us(request->phy, len);
@@ -771,16 +780,11 @@ bool zlrs_lr2021_process_irq(zlrs_lr2021_result_t *out)
 			diag.rx_payload_errors++;
 		}
 		ZLRS_TRACE_EVENT("rf_fifo_end", event_us, len);
-		if (zlrs_phys[request->phy].lora_sf != 0U) {
+		if (lora) {
 			ral_lora_rx_pkt_status_t pkt;
 			if (ral_get_lora_rx_pkt_status(&radio.ral, &pkt) == RAL_STATUS_OK) {
 				rssi = pkt.rssi_pkt_in_dbm;
 				snr = pkt.snr_pkt_in_db;
-			}
-		} else {
-			ral_flrc_rx_pkt_status_t pkt;
-			if (ral_get_flrc_rx_pkt_status(&radio.ral, &pkt) == RAL_STATUS_OK) {
-				rssi = pkt.rssi_avg_in_dbm;
 			}
 		}
 
