@@ -83,12 +83,21 @@ config ZLRS_APP_PREPARE_US
 	  Preserve the SubG frame plan independently of the SPI transfer engine.
 
 config ZLRS_APP_DATA_24_PREPARE_US
-	int "Preparation time for exclusive 2.4 GHz data slots (us)"
+	int "Preparation time for fixed 2.4 GHz data slots (us)"
 	default 1600
 	range 100 10000
 	help
 	  Covers RX cleanup, packet authentication, modem setup and FIFO loading.
 	  Validated with polling SPI under bidirectional load and peer pauses.
+	  Both peers must use the same frame timing.
+
+config ZLRS_APP_AUTO_24_PREPARE_US
+	int "Preparation time for 2.4 GHz slots in automatic band mode (us)"
+	default ZLRS_APP_DATA_24_PREPARE_US
+	range 100 10000
+	help
+	  Automatic mode limits frames to 255 bytes for LoRa fallback, so FIFO
+	  transfers take less time than in fixed mode with 511-byte frames.
 	  Both peers must use the same frame timing.
 
 config ZLRS_APP_TX_GUARD_US

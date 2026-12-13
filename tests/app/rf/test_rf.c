@@ -237,7 +237,7 @@ static void peer_update_band(void)
 		cfg.tx_power_dbm = subg ? 10 : 12;
 		zlrs_power_init(&peer_power, cfg.tx_power_dbm, subg ? -10 : -17, now);
 		const uint32_t prepare =
-			subg ? CONFIG_ZLRS_APP_PREPARE_US : CONFIG_ZLRS_APP_DATA_24_PREPARE_US;
+			subg ? CONFIG_ZLRS_APP_PREPARE_US : CONFIG_ZLRS_APP_AUTO_24_PREPARE_US;
 		const uint32_t cadence =
 			2U * (prepare + CONFIG_ZLRS_APP_TX_GUARD_US + ZLRS_LR2021_STARTUP_US +
 			      zlrs_phy_airtime_us(cfg.phy, ZLRS_LORA_FRAME_MAX_LEN) + 200U);
@@ -1043,8 +1043,12 @@ ZTEST(rf_results, test_rx_fifo_read_can_finish_after_window_close)
 		start_automatic_peers();
 		frames(150);
 		zassert_true(both_on_band(false));
+		zassert_equal(zlrs_rf_state()->slot_prepare_us, CONFIG_ZLRS_APP_AUTO_24_PREPARE_US);
 	} else {
 		connected_peers();
+		const uint32_t prepare = RF_TEST_BAND_SUBG ? CONFIG_ZLRS_APP_PREPARE_US
+							   : CONFIG_ZLRS_APP_DATA_24_PREPARE_US;
+		zassert_equal(zlrs_rf_state()->slot_prepare_us, prepare);
 	}
 	mode = RX_FIFO_LATE;
 	source_left = sizeof(outgoing) - 1U;

@@ -244,8 +244,9 @@ static void link_config(zlrs_role_t role, zlrs_profile_t profile, bool automatic
 								      facts.region,
 								      CONFIG_ZLRS_APP_DATA_RATE_BPS)
 							    : CONFIG_ZLRS_APP_DATA_RATE_BPS);
-	const uint32_t prepare_us =
-		subg ? CONFIG_ZLRS_APP_PREPARE_US : CONFIG_ZLRS_APP_DATA_24_PREPARE_US;
+	const uint32_t prepare_24_us =
+		automatic ? CONFIG_ZLRS_APP_AUTO_24_PREPARE_US : CONFIG_ZLRS_APP_DATA_24_PREPARE_US;
+	const uint32_t prepare_us = subg ? CONFIG_ZLRS_APP_PREPARE_US : prepare_24_us;
 	/* A common MTU preserves outstanding ARQ packets across FLRC/LoRa changes. */
 	const uint16_t max_frame = automatic ? ZLRS_LORA_FRAME_MAX_LEN : ZLRS_FRAME_MAX_LEN;
 	const uint16_t mtu = max_frame - ZLRS_FRAME_HDR_LEN - ZLRS_DATA_PREFIX_LEN -
