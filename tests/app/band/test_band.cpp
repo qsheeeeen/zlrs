@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <initializer_list>
 #include <tuple>
-#include <zephyr/ztest.h>
+#include "named_cases.hpp"
 
 extern "C" {
 #include "band.h"
@@ -82,19 +82,9 @@ static const BandProfilesParam BandProfiles_values[] = {
 	PhyMargin{ZLRS_PHY_LORA_SF7, -106, "LoraSf7"},
 };
 
-static const char *BandProfiles_param_name(size_t index, const void *value)
-{
-	ARG_UNUSED(value);
-	static const char *const names[] = {"Flrc2600", "Flrc650", "Flrc325", "LoraSf6", "LoraSf7"};
-	return names[index];
-}
-
-static const ztest_param_values BandProfiles_params = {
-	.values = BandProfiles_values,
-	.count = ARRAY_SIZE(BandProfiles_values),
-	.elem_size = sizeof(BandProfiles_values[0]),
-	.name_cb = BandProfiles_param_name,
-};
+static const char *const BandProfiles_names[] = {"Flrc2600", "Flrc650", "Flrc325", "LoraSf6",
+						 "LoraSf7"};
+static constexpr auto BandProfiles_params = named_cases<BandProfiles_values, BandProfiles_names>();
 
 ZTEST_P(BandProfiles, test_RssiAtFloorKeepsCurrentProfile)
 {
@@ -179,20 +169,9 @@ static const BandBoostParam BandBoost_values[] = {
 	std::make_tuple(ZLRS_ROLE_LEADER, true),
 };
 
-static const char *BandBoost_param_name(size_t index, const void *value)
-{
-	ARG_UNUSED(value);
-	static const char *const names[] = {"FollowerLocalDirection", "FollowerPeerDirection",
-					    "LeaderLocalDirection", "LeaderPeerDirection"};
-	return names[index];
-}
-
-static const ztest_param_values BandBoost_params = {
-	.values = BandBoost_values,
-	.count = ARRAY_SIZE(BandBoost_values),
-	.elem_size = sizeof(BandBoost_values[0]),
-	.name_cb = BandBoost_param_name,
-};
+static const char *const BandBoost_names[] = {"FollowerLocalDirection", "FollowerPeerDirection",
+					      "LeaderLocalDirection", "LeaderPeerDirection"};
+static constexpr auto BandBoost_params = named_cases<BandBoost_values, BandBoost_names>();
 
 ZTEST_P(BandBoost, test_WaitsForFreshFeedbackAfterMaximumPower)
 {

@@ -10,7 +10,7 @@
 #include <string.h>
 #include <tuple>
 #include <vector>
-#include <zephyr/ztest.h>
+#include "named_cases.hpp"
 extern "C" {
 #include "band.h"
 #include "link/data.h"
@@ -386,19 +386,9 @@ static const PowerSymmetryParam PowerSymmetry_values[] = {
 	1,
 };
 
-static const char *PowerSymmetry_param_name(size_t index, const void *value)
-{
-	ARG_UNUSED(value);
-	static const char *const names[] = {"Ideal", "LeaderLoss", "FollowerLoss"};
-	return names[index];
-}
-
-static const ztest_param_values PowerSymmetry_params = {
-	.values = PowerSymmetry_values,
-	.count = ARRAY_SIZE(PowerSymmetry_values),
-	.elem_size = sizeof(PowerSymmetry_values[0]),
-	.name_cb = PowerSymmetry_param_name,
-};
+static const char *const PowerSymmetry_names[] = {"Ideal", "LeaderLoss", "FollowerLoss"};
+static constexpr auto PowerSymmetry_params =
+	named_cases<PowerSymmetry_values, PowerSymmetry_names>();
 
 ZTEST_P(PowerSymmetry, test_StrongDuplexLinkKeepsSavingWithOneOccasionalLostPacket)
 {
@@ -539,19 +529,8 @@ static const LinkProfilesParam LinkProfiles_values[] = {
 	ZLRS_PROFILE_P1,
 };
 
-static const char *LinkProfiles_param_name(size_t index, const void *value)
-{
-	ARG_UNUSED(value);
-	static const char *const names[] = {"P0", "P1"};
-	return names[index];
-}
-
-static const ztest_param_values LinkProfiles_params = {
-	.values = LinkProfiles_values,
-	.count = ARRAY_SIZE(LinkProfiles_values),
-	.elem_size = sizeof(LinkProfiles_values[0]),
-	.name_cb = LinkProfiles_param_name,
-};
+static const char *const LinkProfiles_names[] = {"P0", "P1"};
+static constexpr auto LinkProfiles_params = named_cases<LinkProfiles_values, LinkProfiles_names>();
 
 ZTEST_P(LinkProfiles, test_OversizedInputPreservesStateAndAllowsValidRetry)
 {
@@ -815,20 +794,11 @@ static const PairingCommitParam PairingCommit_values[] = {
 	std::make_tuple(ZLRS_ROLE_FOLLOWER, PairEnd::Confirm),
 };
 
-static const char *PairingCommit_param_name(size_t index, const void *value)
-{
-	ARG_UNUSED(value);
-	static const char *const names[] = {"LeaderCancel",   "LeaderTimeout",   "LeaderConfirm",
-					    "FollowerCancel", "FollowerTimeout", "FollowerConfirm"};
-	return names[index];
-}
-
-static const ztest_param_values PairingCommit_params = {
-	.values = PairingCommit_values,
-	.count = ARRAY_SIZE(PairingCommit_values),
-	.elem_size = sizeof(PairingCommit_values[0]),
-	.name_cb = PairingCommit_param_name,
-};
+static const char *const PairingCommit_names[] = {"LeaderCancel",    "LeaderTimeout",
+						  "LeaderConfirm",   "FollowerCancel",
+						  "FollowerTimeout", "FollowerConfirm"};
+static constexpr auto PairingCommit_params =
+	named_cases<PairingCommit_values, PairingCommit_names>();
 
 ZTEST_P(PairingCommit, test_SavedRecordChangesOnlyAfterConfirmation)
 {
@@ -938,20 +908,9 @@ static const QueueFailureParam QueueFailure_values[] = {
 	std::make_tuple(ZLRS_ROLE_FOLLOWER, true),
 };
 
-static const char *QueueFailure_param_name(size_t index, const void *value)
-{
-	ARG_UNUSED(value);
-	static const char *const names[] = {"LeaderBestEffort", "LeaderARQ", "FollowerBestEffort",
-					    "FollowerARQ"};
-	return names[index];
-}
-
-static const ztest_param_values QueueFailure_params = {
-	.values = QueueFailure_values,
-	.count = ARRAY_SIZE(QueueFailure_values),
-	.elem_size = sizeof(QueueFailure_values[0]),
-	.name_cb = QueueFailure_param_name,
-};
+static const char *const QueueFailure_names[] = {"LeaderBestEffort", "LeaderARQ",
+						 "FollowerBestEffort", "FollowerARQ"};
+static constexpr auto QueueFailure_params = named_cases<QueueFailure_values, QueueFailure_names>();
 
 ZTEST_P(QueueFailure, test_FailedTransactionsKeepTheQueuedBytes)
 {
@@ -1204,20 +1163,10 @@ static const AutomaticBandLinkParam AutomaticBandLink_values[] = {
 	BandLoss{3, "AnnouncementsLost"},
 };
 
-static const char *AutomaticBandLink_param_name(size_t index, const void *value)
-{
-	ARG_UNUSED(value);
-	static const char *const names[] = {"BothDirectionsLost", "FollowerDirectionLost",
-					    "WeakSignal", "AnnouncementsLost"};
-	return names[index];
-}
-
-static const ztest_param_values AutomaticBandLink_params = {
-	.values = AutomaticBandLink_values,
-	.count = ARRAY_SIZE(AutomaticBandLink_values),
-	.elem_size = sizeof(AutomaticBandLink_values[0]),
-	.name_cb = AutomaticBandLink_param_name,
-};
+static const char *const AutomaticBandLink_names[] = {"BothDirectionsLost", "FollowerDirectionLost",
+						      "WeakSignal", "AnnouncementsLost"};
+static constexpr auto AutomaticBandLink_params =
+	named_cases<AutomaticBandLink_values, AutomaticBandLink_names>();
 
 ZTEST_P(AutomaticBandLink, test_PreservesSessionAndDataAcrossTransition)
 {
@@ -1539,21 +1488,10 @@ static const FinalizedAckParam FinalizedAck_values[] = {
 	std::make_tuple(ZLRS_PROFILE_P1, ZLRS_ROLE_FOLLOWER, true),
 };
 
-static const char *FinalizedAck_param_name(size_t index, const void *value)
-{
-	ARG_UNUSED(value);
-	static const char *const names[] = {
-		"P0LeaderAccepted", "P0LeaderBlocked", "P0FollowerAccepted", "P0FollowerBlocked",
-		"P1LeaderAccepted", "P1LeaderBlocked", "P1FollowerAccepted", "P1FollowerBlocked"};
-	return names[index];
-}
-
-static const ztest_param_values FinalizedAck_params = {
-	.values = FinalizedAck_values,
-	.count = ARRAY_SIZE(FinalizedAck_values),
-	.elem_size = sizeof(FinalizedAck_values[0]),
-	.name_cb = FinalizedAck_param_name,
-};
+static const char *const FinalizedAck_names[] = {
+	"P0LeaderAccepted", "P0LeaderBlocked", "P0FollowerAccepted", "P0FollowerBlocked",
+	"P1LeaderAccepted", "P1LeaderBlocked", "P1FollowerAccepted", "P1FollowerBlocked"};
+static constexpr auto FinalizedAck_params = named_cases<FinalizedAck_values, FinalizedAck_names>();
 
 ZTEST_P(FinalizedAck, test_LatestAckIsEncodedOnceAndFailedTxPreservesPayload)
 {
@@ -1666,21 +1604,10 @@ static const StreamFaultsParam StreamFaults_values[] = {
 	std::make_tuple(ZLRS_PROFILE_P1, 0x9e3779b9U),
 };
 
-static const char *StreamFaults_param_name(size_t index, const void *value)
-{
-	ARG_UNUSED(value);
-	static const char *const names[] = {"P0Seed305419896",  "P0Seed2271560481",
-					    "P0Seed2654435769", "P1Seed305419896",
-					    "P1Seed2271560481", "P1Seed2654435769"};
-	return names[index];
-}
-
-static const ztest_param_values StreamFaults_params = {
-	.values = StreamFaults_values,
-	.count = ARRAY_SIZE(StreamFaults_values),
-	.elem_size = sizeof(StreamFaults_values[0]),
-	.name_cb = StreamFaults_param_name,
-};
+static const char *const StreamFaults_names[] = {"P0Seed305419896",  "P0Seed2271560481",
+						 "P0Seed2654435769", "P1Seed305419896",
+						 "P1Seed2271560481", "P1Seed2654435769"};
+static constexpr auto StreamFaults_params = named_cases<StreamFaults_values, StreamFaults_names>();
 
 ZTEST_P(StreamFaults, test_DuplexStreamMatchesReferenceUnderFaultSequences)
 {
@@ -1843,31 +1770,20 @@ static const TxAccountingParam TxAccounting_values[] = {
 			true),
 };
 
-static const char *TxAccounting_param_name(size_t index, const void *value)
-{
-	ARG_UNUSED(value);
-	static const char *const names[] = {
-		"P0LeaderBestEffortPartial",   "P0LeaderBestEffortFull",
-		"P0LeaderARQPartial",          "P0LeaderARQFull",
-		"P0LeaderPlannedARQPartial",   "P0LeaderPlannedARQFull",
-		"P0FollowerBestEffortPartial", "P0FollowerBestEffortFull",
-		"P0FollowerARQPartial",        "P0FollowerARQFull",
-		"P0FollowerPlannedARQPartial", "P0FollowerPlannedARQFull",
-		"P1LeaderBestEffortPartial",   "P1LeaderBestEffortFull",
-		"P1LeaderARQPartial",          "P1LeaderARQFull",
-		"P1LeaderPlannedARQPartial",   "P1LeaderPlannedARQFull",
-		"P1FollowerBestEffortPartial", "P1FollowerBestEffortFull",
-		"P1FollowerARQPartial",        "P1FollowerARQFull",
-		"P1FollowerPlannedARQPartial", "P1FollowerPlannedARQFull"};
-	return names[index];
-}
-
-static const ztest_param_values TxAccounting_params = {
-	.values = TxAccounting_values,
-	.count = ARRAY_SIZE(TxAccounting_values),
-	.elem_size = sizeof(TxAccounting_values[0]),
-	.name_cb = TxAccounting_param_name,
-};
+static const char *const TxAccounting_names[] = {
+	"P0LeaderBestEffortPartial",   "P0LeaderBestEffortFull",
+	"P0LeaderARQPartial",          "P0LeaderARQFull",
+	"P0LeaderPlannedARQPartial",   "P0LeaderPlannedARQFull",
+	"P0FollowerBestEffortPartial", "P0FollowerBestEffortFull",
+	"P0FollowerARQPartial",        "P0FollowerARQFull",
+	"P0FollowerPlannedARQPartial", "P0FollowerPlannedARQFull",
+	"P1LeaderBestEffortPartial",   "P1LeaderBestEffortFull",
+	"P1LeaderARQPartial",          "P1LeaderARQFull",
+	"P1LeaderPlannedARQPartial",   "P1LeaderPlannedARQFull",
+	"P1FollowerBestEffortPartial", "P1FollowerBestEffortFull",
+	"P1FollowerARQPartial",        "P1FollowerARQFull",
+	"P1FollowerPlannedARQPartial", "P1FollowerPlannedARQFull"};
+static constexpr auto TxAccounting_params = named_cases<TxAccounting_values, TxAccounting_names>();
 
 ZTEST_P(TxAccounting, test_CountsTheSubmittedPacketExactlyOnce)
 {
