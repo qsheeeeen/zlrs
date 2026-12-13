@@ -53,6 +53,8 @@ static uint32_t tx_at_us;
 static struct modem_config {
 	zlrs_phy_t phy;
 	uint32_t frequency;
+	lr20xx_radio_common_rx_path_t path;
+	lr20xx_radio_common_rx_path_boost_mode_t boost;
 	uint16_t length;
 	uint8_t slot;
 	uint8_t lora_sync;
@@ -136,26 +138,13 @@ static int setup_tx_power(const zlrs_radio_req_t *req)
 	return 0;
 }
 
-static int setup_frequency(uint32_t freq_hz)
-{
-	lr20xx_radio_common_rx_path_t path;
-	lr20xx_radio_common_rx_path_boost_mode_t boost;
-
-	ral_lr20xx_bsp_get_rx_cfg(radio.ral.context, freq_hz, &path, &boost);
-	/* Select the band before changing frequency, avoiding calibration on the old RX path. */
-	if (lr20xx_radio_common_set_rx_path(radio.ral.context, path, boost) != LR20XX_STATUS_OK ||
-	    lr20xx_radio_common_set_rf_freq(radio.ral.context, freq_hz) != LR20XX_STATUS_OK) {
-		return -EIO;
-	}
-	return 0;
-}
-
 static int setup_radio(const zlrs_radio_req_t *req, const struct modem_config *next)
 {
 	const bool lora = zlrs_phys[next->phy].lora_sf != 0U;
 	const bool full =
 		modem.phy == ZLRS_PHY_COUNT || (lora != (zlrs_phys[modem.phy].lora_sf != 0U));
 	const bool frequency = full || next->frequency != modem.frequency;
+	const bool path = full || next->path != modem.path || next->boost != modem.boost;
 	const bool modulation = full || next->phy != modem.phy;
 	const bool packet = full || next->length != modem.length || next->slot != modem.slot;
 	const bool sync = full || next->lora_sync != modem.lora_sync;
@@ -164,7 +153,12 @@ static int setup_radio(const zlrs_radio_req_t *req, const struct modem_config *n
 	modem.phy = ZLRS_PHY_COUNT;
 	if ((full && ral_set_pkt_type(&radio.ral, lora ? RAL_PKT_TYPE_LORA : RAL_PKT_TYPE_FLRC) !=
 			     RAL_STATUS_OK) ||
-	    (frequency && setup_frequency(next->frequency) != 0)) {
+	    /* Select a changed path before frequency calibration. Hops on the same
+	     * path only need the frequency command. */
+	    (path && lr20xx_radio_common_set_rx_path(radio.ral.context, next->path, next->boost) !=
+			     LR20XX_STATUS_OK) ||
+	    (frequency && lr20xx_radio_common_set_rf_freq(radio.ral.context, next->frequency) !=
+				  LR20XX_STATUS_OK)) {
 		return -EIO;
 	}
 	if (lora) {
@@ -335,7 +329,7 @@ int zlrs_lr2021_prepare(const zlrs_radio_req_t *req)
 	    (!lora && (req->sync_slot < 1U || req->sync_slot > ARRAY_SIZE(sync_valid)))) {
 		return -EINVAL;
 	}
-	const struct modem_config next = {
+	struct modem_config next = {
 		.phy = req->phy,
 		.frequency = req->freq_hz,
 		.length = lora ? MIN(req->is_tx ? req->size : req->max_rx_size,
@@ -347,10 +341,12 @@ int zlrs_lr2021_prepare(const zlrs_radio_req_t *req)
 					     req->sync_word[3]
 				  : 0U,
 	};
-	bool reuse_fs = job_state == RADIO_IDLE_FS && tx_cfg_valid &&
-			tx_cfg_power == req->tx_power_dbm && modem.phy == next.phy &&
-			modem.frequency == next.frequency && modem.length == next.length &&
-			modem.slot == next.slot && modem.lora_sync == next.lora_sync &&
+	ral_lr20xx_bsp_get_rx_cfg(radio.ral.context, next.frequency, &next.path, &next.boost);
+	bool reuse_fs = job_state == RADIO_IDLE_FS && tx_cfg_valid && modem.path == next.path &&
+			modem.boost == next.boost && tx_cfg_power == req->tx_power_dbm &&
+			modem.phy == next.phy && modem.frequency == next.frequency &&
+			modem.length == next.length && modem.slot == next.slot &&
+			modem.lora_sync == next.lora_sync &&
 			(lora || (sync_valid[next.slot - 1U] &&
 				  memcmp(sync_words[next.slot - 1U], req->sync_word,
 					 ZLRS_SYNC_WORD_LEN) == 0));
