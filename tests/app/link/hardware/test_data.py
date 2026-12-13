@@ -120,7 +120,7 @@ def drain_stale_input(ports, quiet_s: float = 1.0,
 
 def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: int,
               timeout_s: float, settle_ms: int, report_interval_s: float,
-              show_progress: bool, uptime_ms=None) -> dict:
+              show_progress: bool, uptime_ms=None, direction="duplex") -> dict:
     drained, input_quiet = drain_stale_input(ports)
     if show_progress:
         print(f"  pre-test drain: Leader input {format_bytes(drained[0])}, "
@@ -128,6 +128,9 @@ def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: in
               f"{'quiet' if input_quiet else 'still active after 10 sec'}", flush=True)
 
     expected = [random.Random(6000 + round_no * 2 + i).randbytes(count) for i in range(2)]
+    # Continue reading both ports so any unexpected reverse bytes fail the test.
+    if direction != "duplex":
+        expected[1 if direction == "leader" else 0] = b""
     received = [bytearray(), bytearray()]
     errors: list[str] = []
     if not input_quiet:
@@ -171,6 +174,8 @@ def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: in
             chunk_end = min(offset + chunk_size, count)
             for i, port in enumerate(ports):
                 payload = expected[i][offset:chunk_end]
+                if not payload:
+                    continue
                 endpoint = "Leader" if i == 0 else "Follower"
                 try:
                     written = port.write(payload)
@@ -189,7 +194,7 @@ def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: in
             report_progress()
             now = time.monotonic()
             for i, data in enumerate(received):
-                if direction_completed_at[i] is None and len(data) >= count:
+                if direction_completed_at[i] is None and len(data) >= len(expected[1 - i]):
                     direction_completed_at[i] = now
             if all(completed_at is not None for completed_at in direction_completed_at):
                 break
@@ -219,17 +224,18 @@ def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: in
     directions = {}
     for name, receive_index, send_index in (("leader_to_follower", 1, 0), ("follower_to_leader", 0, 1)):
         actual = bytes(received[receive_index])
-        delivered = min(len(actual), count)
         expected_payload = expected[send_index]
-        prefix_exact = actual[:count] == expected_payload[:len(actual[:count])]
+        size = len(expected_payload)
+        delivered = min(len(actual), size)
+        prefix_exact = actual[:delivered] == expected_payload[:delivered]
         direction_end = direction_completed_at[receive_index] or end
         direction_duration_s = max(direction_end - start, 1e-9)
         directions[name] = {
-            "sent_bytes": len(expected[send_index]),
+            "sent_bytes": size,
             "received_bytes": len(actual),
             "delivered_bytes": delivered,
-            "extra_bytes": max(len(actual) - count, 0),
-            "short_bytes": max(count - len(actual), 0),
+            "extra_bytes": max(len(actual) - size, 0),
+            "short_bytes": max(size - len(actual), 0),
             "duration_s": round(direction_duration_s, 3),
             "goodput_Bps": round(delivered / direction_duration_s, 2),
             "prefix_exact": prefix_exact,
@@ -248,7 +254,7 @@ def run_round(ports, round_no: int, count: int, chunk_size: int, interval_ms: in
     }
     if device_ms is not None and result["passed"]:
         result["device_ms"] = device_ms
-        result["aggregate_Bps"] = round(2 * count * 1000 / device_ms, 2)
+        result["aggregate_Bps"] = round(sum(map(len, expected)) * 1000 / device_ms, 2)
     return result
 
 
@@ -257,6 +263,8 @@ def configure_parser(parser):
                         help="Leader device data port, path or USB serial-number fragment")
     parser.add_argument("--follower-port", required=True,
                         help="Follower device data port, path or USB serial-number fragment")
+    parser.add_argument("--direction", choices=("duplex", "leader", "follower"), default="duplex",
+                        help="send from both boards or only from the named board")
     parser.add_argument("--clock-port", help="also measure aggregate throughput using one peer's "
                         "management port (if02) and its uptime clock")
     parser.add_argument("--rounds", type=positive_int, default=3)
@@ -280,7 +288,7 @@ def configure_parser(parser):
 def main(args=None, parser=None) -> int:
     if args is None:
         parser = argparse.ArgumentParser(
-            description="measure verified bidirectional ZLRS data throughput")
+            description="measure verified ZLRS data throughput")
         configure_parser(parser)
         args = parser.parse_args()
 
@@ -319,14 +327,14 @@ def main(args=None, parser=None) -> int:
 
         all_passed = True
         if args.format == "human":
-            print(f"ZLRS bidirectional test: {args.byte_count} bytes per direction, "
+            print(f"ZLRS {args.direction} test: {args.byte_count} bytes per sender, "
                   f"{args.rounds} round(s), interval {args.report_interval:g} sec")
         for round_no in range(args.rounds):
             if args.format == "human":
                 print(f"\nRound {round_no + 1}/{args.rounds}")
             result = run_round(ports, round_no, args.byte_count, args.chunk_size,
                                args.interval_ms, args.timeout, args.settle_ms,
-                               args.report_interval, args.format == "human", uptime_ms)
+                               args.report_interval, args.format == "human", uptime_ms, args.direction)
             if args.format == "json":
                 print(json.dumps(result, sort_keys=True), flush=True)
             else:
@@ -346,8 +354,9 @@ def main(args=None, parser=None) -> int:
                                       else "payload differs before the end")
                         print(f"           ({', '.join(detail)})")
                 if "device_ms" in result:
-                    print(f"  Both directions on device clock  {result['device_ms']} ms  "
-                          f"{format_rate(2 * args.byte_count, result['device_ms'] / 1000)}")
+                    total = sum(d["sent_bytes"] for d in result["directions"].values())
+                    print(f"  Aggregate on device clock  {result['device_ms']} ms  "
+                          f"{format_rate(total, result['device_ms'] / 1000)}")
                 if result["errors"]:
                     print(f"  error: {'; '.join(result['errors'])}")
                 if result["timed_out"]:
