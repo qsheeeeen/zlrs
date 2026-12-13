@@ -113,25 +113,25 @@ uint16_t link_build_frame(zlrs_link_t *link, zlrs_frame_t *frame, uint8_t *buf, 
 		return 0U;
 	}
 	frame->seq = *counter;
+	const uint8_t tag_len = zlrs_profile_tag_len(link->status.cfg.profile);
 	if (link->status.cfg.profile > ZLRS_PROFILE_P1 || data_len > link->status.cfg.data_mtu ||
-	    payload_len > ZLRS_PAYLOAD_MAX_LEN - zlrs_profile_tag_len(link->status.cfg.profile)) {
+	    payload_len > ZLRS_PAYLOAD_MAX_LEN - tag_len) {
 		return 0U;
 	}
-	const uint8_t tag_len = zlrs_profile_tag_len(link->status.cfg.profile);
 	const uint16_t len = zlrs_frame_len(payload_len, tag_len);
 	const uint16_t total = zlrs_frame_encode(
 		frame, buf, data_len ? ZLRS_FRAME_MAX_LEN : sizeof(link->tx_buf), len, tag_len);
-	if (total != 0U && tag_len != 0U) {
+	if (total == 0U) {
+		return 0U;
+	}
+	if (tag_len != 0U) {
 		const uint16_t mac_len = total - tag_len;
 		zlrs_tag(link_tag_key_for(link, frame->type, true), ZLRS_KEY_LEN, buf, mac_len,
 			 buf + mac_len);
+		link->status.stats.tx_auth_tags++;
 	}
-	if (total > 0U) {
-		(*counter)++;
-		link->status.stats.tx_frame_builds++;
-		link->status.stats.tx_auth_tags +=
-			zlrs_profile_tag_len(link->status.cfg.profile) != 0U;
-	}
+	(*counter)++;
+	link->status.stats.tx_frame_builds++;
 	return total;
 }
 

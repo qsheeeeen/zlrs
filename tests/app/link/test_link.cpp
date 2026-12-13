@@ -2090,6 +2090,26 @@ ZTEST(Link, test_PacketPoolKeepsByteBudgetWithRetainedHeadAndAppendableTail)
 	}
 }
 
+ZTEST(Link, test_PacketPoolCanResizeOnlyWhileEmpty)
+{
+	zlrs_link_t link = {};
+	uint16_t capacity;
+	zassert_is_null(zlrs_link_tx_reserve(&link, &capacity));
+	link.status.cfg.data_mtu = 1;
+	link.queue_head = ZLRS_LINK_TX_PACKETS - 1;
+	zassert_not_null(zlrs_link_tx_reserve(&link, &capacity));
+	zlrs_link_tx_commit(&link, 0);
+	link.status.cfg.data_mtu = 499;
+	zassert_not_null(zlrs_link_tx_reserve(&link, &capacity));
+	zassert_equal(capacity, 499);
+	zassert_true(link.queue_head < link.tx_pool_limit);
+	zlrs_link_tx_commit(&link, 1);
+	link.status.cfg.data_mtu = 128;
+	zexpect_equal(zlrs_link_tx_space(&link), 0);
+	zexpect_is_null(zlrs_link_tx_reserve(&link, &capacity));
+	zexpect_equal(capacity, 0);
+}
+
 ZTEST(Link, test_CancelledDirectReservationDoesNotAdmitBytesOrLoseCapacity)
 {
 	sim_init(&sim);

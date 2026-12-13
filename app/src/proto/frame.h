@@ -119,8 +119,16 @@ typedef struct {
 	uint32_t seq; /* common per-direction counter; zero is never transmitted */
 } zlrs_frame_t;
 
-uint8_t zlrs_profile_tag_len(zlrs_profile_t profile);
-uint16_t zlrs_frame_len(uint16_t payload_len, uint8_t tag_len);
+static inline uint8_t zlrs_profile_tag_len(zlrs_profile_t profile)
+{
+	return profile == ZLRS_PROFILE_P0 ? 0U : ZLRS_TAG_LEN;
+}
+
+static inline uint16_t zlrs_frame_len(uint16_t payload_len, uint8_t tag_len)
+{
+	return (uint16_t)(ZLRS_FRAME_HDR_LEN + payload_len + tag_len);
+}
+
 /* len is the complete radio payload length, including common fields and tag.
  * Encoding writes headers and control bodies; DATA payload and authentication
  * storage remain untouched. The link computes/verifies tags in packet storage.

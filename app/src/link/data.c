@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "link/data.h"
-#include "link/link.h"
-#include <string.h>
 #include <zephyr/sys/__assert.h>
 
 /* Single-owner packet FIFO and direct payload admission. */
@@ -11,9 +9,14 @@ static uint16_t packet_stride(uint16_t mtu)
 	return (uint16_t)((ZLRS_DATA_HEADROOM + mtu + ZLRS_TAG_LEN + 3U) & ~3U);
 }
 
-static uint16_t packet_limit(uint16_t mtu)
+static uint16_t packet_limit(const zlrs_link_t *link)
 {
-	if (mtu == 0U || mtu > ZLRS_DATA_MAX_LEN) {
+	const uint16_t mtu = link->status.cfg.data_mtu;
+	if (mtu == link->tx_pool_mtu) {
+		return link->tx_pool_limit;
+	}
+	/* Only an empty pool can adopt a different MTU. */
+	if (link->tx_packet_count || mtu == 0U || mtu > ZLRS_DATA_MAX_LEN) {
 		return 0U;
 	}
 	const uint16_t count = ZLRS_LINK_TX_STORAGE_LEN / packet_stride(mtu);
@@ -22,7 +25,9 @@ static uint16_t packet_limit(uint16_t mtu)
 
 static uint16_t packet_index(const zlrs_link_t *link, uint16_t offset)
 {
-	return (uint16_t)((link->queue_head + offset) % packet_limit(link->tx_pool_mtu));
+	/* Both the head and the offset are bounded by one lap of the pool. */
+	const uint16_t index = link->queue_head + offset;
+	return index < link->tx_pool_limit ? index : index - link->tx_pool_limit;
 }
 
 static uint8_t *link_packet_bytes(zlrs_link_t *link, uint16_t index)
@@ -41,48 +46,54 @@ static void link_release_data(zlrs_link_t *link)
 	link->tx_packet_count--;
 }
 
-uint16_t zlrs_link_tx_space(const zlrs_link_t *link)
+/* Identify the first writable packet and all available bytes in one pass. */
+static uint16_t tx_space(const zlrs_link_t *link, uint16_t limit, uint16_t *index)
 {
 	const uint16_t mtu = link->status.cfg.data_mtu;
-	const uint16_t limit = packet_limit(mtu);
-	if (limit == 0U || (link->tx_packet_count && link->tx_pool_mtu != mtu)) {
+	const uint16_t count = link->tx_packet_count;
+	if (limit == 0U) {
 		return 0U;
 	}
-	uint32_t space = (limit - link->tx_packet_count) * mtu;
-	if (link->tx_packet_count != 0U) {
-		const zlrs_tx_packet_t *tail =
-			&link->tx_packets[packet_index(link, link->tx_packet_count - 1U)];
-		if (!tail->sealed) {
-			space += mtu - tail->len;
-		}
+	uint32_t space = (limit - count) * mtu;
+	*index = link->queue_head;
+	if (count != 0U) {
+		const uint16_t tail = packet_index(link, count - 1U);
+		const zlrs_tx_packet_t *packet = &link->tx_packets[tail];
+		const uint16_t room = packet->sealed ? 0U : mtu - packet->len;
+		space += room;
+		*index = room ? tail : packet_index(link, count);
 	}
 	const uint16_t budget = ZLRS_LINK_TX_QUEUE_LEN - link->status.queue_count;
 	return space < budget ? (uint16_t)space : budget;
+}
+
+uint16_t zlrs_link_tx_space(const zlrs_link_t *link)
+{
+	uint16_t index;
+	return tx_space(link, packet_limit(link), &index);
 }
 
 uint8_t *zlrs_link_tx_reserve(zlrs_link_t *link, uint16_t *capacity)
 {
 	*capacity = 0U;
 	__ASSERT_NO_MSG(link->tx_claim_len == 0U);
-	const uint16_t space = zlrs_link_tx_space(link);
+	const uint16_t limit = packet_limit(link);
+	uint16_t index;
+	const uint16_t space = tx_space(link, limit, &index);
 	if (space == 0U) {
 		return NULL;
 	}
+	const uint16_t mtu = link->status.cfg.data_mtu;
 	if (link->tx_packet_count == 0U) {
-		/* Empty pools can adopt a different MTU (diagnostics/tests). */
-		link->tx_pool_mtu = link->status.cfg.data_mtu;
-		link->queue_head %= packet_limit(link->tx_pool_mtu);
-	}
-	uint16_t index = packet_index(link, link->tx_packet_count);
-	if (link->tx_packet_count != 0U) {
-		const uint16_t tail = packet_index(link, link->tx_packet_count - 1U);
-		if (!link->tx_packets[tail].sealed &&
-		    link->tx_packets[tail].len < link->status.cfg.data_mtu) {
-			index = tail;
+		link->tx_pool_mtu = mtu;
+		link->tx_pool_limit = limit;
+		if (index >= limit) {
+			index %= limit;
+			link->queue_head = index;
 		}
 	}
 	zlrs_tx_packet_t *packet = &link->tx_packets[index];
-	const uint16_t room = link->status.cfg.data_mtu - packet->len;
+	const uint16_t room = mtu - packet->len;
 	link->tx_claim_len = room < space ? room : space;
 	link->tx_claim_index = index;
 	*capacity = link->tx_claim_len;

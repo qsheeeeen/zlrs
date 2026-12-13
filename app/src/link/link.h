@@ -291,6 +291,7 @@ typedef struct {
 	zlrs_tx_packet_t tx_packets[ZLRS_LINK_TX_PACKETS];
 	uint16_t tx_packet_count;
 	uint16_t tx_pool_mtu;
+	uint16_t tx_pool_limit;
 	uint16_t tx_claim_len;
 	uint16_t tx_claim_index;
 	uint16_t queue_head; /* Packet index, not a byte offset. */

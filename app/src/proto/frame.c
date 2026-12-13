@@ -19,11 +19,6 @@ const zlrs_packet_layout_t zlrs_packet_layouts[ZLRS_FRAME_TYPE_MASK + 1U] = {
 	[ZLRS_PKT_SESS_CFM] = {15U, ZLRS_AUTH_SESSION},
 };
 
-uint8_t zlrs_profile_tag_len(zlrs_profile_t profile)
-{
-	return profile == ZLRS_PROFILE_P0 ? 0U : ZLRS_TAG_LEN;
-}
-
 static void encode_band_plan(uint8_t *p, const zlrs_band_plan_t *plan)
 {
 	p[0] = plan->region | (plan->automatic << 3U) | (plan->target_subg << 4U);
@@ -44,11 +39,6 @@ static bool decode_band_plan(zlrs_band_plan_t *plan, const uint8_t *p)
 				   .target_phy = (p[5] >> 3U) & 7U,
 				   .switch_frame = sys_get_le32(p + 1U)};
 	return plan->automatic || plan->switch_frame == 0U;
-}
-
-uint16_t zlrs_frame_len(uint16_t payload_len, uint8_t tag_len)
-{
-	return (uint16_t)(ZLRS_FRAME_HDR_LEN + payload_len + tag_len);
 }
 
 static bool payload_len_valid(uint8_t type, uint16_t payload_len)
