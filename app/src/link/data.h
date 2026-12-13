@@ -28,6 +28,7 @@ bool link_arq_retry_due(const zlrs_link_t *link, uint32_t now_ms);
 /* Build the selected payload in place; the link owner submits the planned radio request. */
 uint8_t *link_build_data(zlrs_link_t *link, uint16_t data_len, uint16_t *size);
 
+bool link_data_valid(const zlrs_link_cfg_t *cfg, const zlrs_data_view_t *view);
 void link_handle_data(zlrs_link_t *link, const zlrs_data_view_t *view, uint32_t now_ms);
 
 void link_quality_reset(zlrs_link_t *link);

@@ -75,7 +75,7 @@ typedef struct {
 	 */
 	uint16_t resync_every_n;
 	bool automatic_band;
-	bool burst; /* v14, authenticated cumulative ACKs */
+	bool burst; /* v15, authenticated cumulative ACKs */
 } zlrs_link_cfg_t;
 
 typedef struct {
@@ -159,6 +159,16 @@ typedef struct {
 #define ZLRS_LINK_TX_STORAGE_LEN                                                                   \
 	(ZLRS_LINK_TX_QUEUE_LEN + 2U * ZLRS_FRAME_MAX_LEN +                                        \
 	 ZLRS_LINK_TX_PACKETS * (ZLRS_DATA_HEADROOM + ZLRS_TAG_LEN + 3U))
+
+/* Keep a single logical packet identity across automatic PHY changes. */
+#define ZLRS_AUTO_SHORT_MTU (ZLRS_LORA_FRAME_MAX_LEN - ZLRS_DATA_HEADROOM - ZLRS_TAG_LEN)
+#define ZLRS_AUTO_FAST_MTU  307U
+
+static inline uint16_t zlrs_link_auto_mtu(zlrs_region_id_t region, zlrs_phy_t phy)
+{
+	return region == ZLRS_REGION_ISM2400 && phy == ZLRS_PHY_FLRC_2600 ? ZLRS_AUTO_FAST_MTU
+									  : ZLRS_AUTO_SHORT_MTU;
+}
 
 typedef struct {
 	uint16_t len;
@@ -298,7 +308,7 @@ typedef struct {
 	uint16_t tx_claim_index;
 	uint16_t queue_head; /* Packet index, not a byte offset. */
 
-	/* v14 Go-Back-N. Offsets are relative to queue_head until the next RX. */
+	/* v15 Go-Back-N. Offsets are relative to queue_head until the next RX. */
 	uint8_t arq_cursor;
 	uint32_t window_first_ms[ZLRS_ARQ_WINDOW];
 	/* Countdown including the current slot. A grant reverses exactly one slot. */
@@ -316,10 +326,14 @@ typedef struct {
 	bool peer_lq_toggle;
 	/* ARQ receiver: ACK encodes the next expected sequence modulo 2 or 16. */
 	bool arq_rx_started;
+	/* A prefix receipt never retires the original queued packet. */
+	bool tx_prefix_acked;
+	bool rx_prefix_ready;
+	uint8_t reassembly[ZLRS_AUTO_FAST_MTU];
 
-	/* Small control/empty-DATA scratch and independently owned RX storage. */
+	/* Control/fragment scratch and independently owned RX storage. */
 	/* Word alignment keeps the hardware SHA backend on its word-feed path. */
-	alignas(uint32_t) uint8_t tx_buf[32];
+	alignas(uint32_t) uint8_t tx_buf[ZLRS_LORA_FRAME_MAX_LEN];
 	alignas(uint32_t) uint8_t rx_buf[ZLRS_FRAME_MAX_LEN];
 
 	/* transaction to submit next */

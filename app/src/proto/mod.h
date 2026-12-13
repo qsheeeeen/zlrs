@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-/* Ordered automatic 2.4 GHz profiles; fixed 1.3 Mbps is outside the ladder. */
+/* Stable wire and management IDs. Rate order is independent of the IDs. */
 typedef enum {
 	ZLRS_PHY_FLRC_2600,
 	ZLRS_PHY_FLRC_650,
@@ -17,7 +17,7 @@ typedef enum {
 	ZLRS_PHY_COUNT,
 } zlrs_phy_t;
 
-#define ZLRS_PHY_AUTO_COUNT        5U
+#define ZLRS_PHY_AUTO_COUNT        ZLRS_PHY_COUNT
 #define ZLRS_LORA_FRAME_MAX_LEN    255U
 #define ZLRS_LORA_PREAMBLE_SYMBOLS 12U
 #define ZLRS_FLRC_PREAMBLE_BITS    24U

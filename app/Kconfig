@@ -96,7 +96,8 @@ config ZLRS_APP_AUTO_24_PREPARE_US
 	default 900
 	range 100 10000
 	help
-	  Automatic mode limits frames to 255 bytes for LoRa fallback, so FIFO
+	  Base budget for a 255-byte frame. At 2.6 Mbps, longer frames use
+	  part of this budget to keep the same slot cadence. FIFO
 	  transfers take less time than in fixed mode with 511-byte frames.
 	  Both peers must use the same frame timing.
 
@@ -154,7 +155,7 @@ config ZLRS_APP_FIFO_DMA
 	  Short register commands and the launch ISR keep polling.
 
 config ZLRS_APP_BURST
-	bool "Protocol v14 with one-slot grants and cumulative ACKs"
+	bool "Protocol v15 with one-slot grants and cumulative ACKs"
 	default y
 	depends on ZLRS_APP_DATA_ARQ && ZLRS_APP_SECURITY_PROFILE_P1
 	help

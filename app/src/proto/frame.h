@@ -26,9 +26,9 @@ typedef enum {
 #define ZLRS_FRAME_TYPE_MASK    0x07U
 #define ZLRS_SYNC_PROFILE_SHIFT 3U
 #define ZLRS_SYNC_VERSION_SHIFT 4U
-/* Bit 7 marks v14 DATA. Bits 3..5 carry ACK bits 1..3 and bit 6 grants one slot.
+/* Bit 7 marks v15 DATA. Bits 3..5 carry ACK bits 1..3 and bit 6 grants one slot.
  * Bit zero of the ACK stays in the DATA prefix. v13 leaves all these bits clear. */
-#define ZLRS_BURST_VERSION      14U
+#define ZLRS_BURST_VERSION      15U
 #define ZLRS_BURST_ACK_MASK     0x0fU
 #define ZLRS_DATA_BURST         0x80U
 #define ZLRS_DATA_GRANT         0x40U

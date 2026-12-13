@@ -14,15 +14,33 @@ void zlrs_band_policy_init(zlrs_band_policy_t *p, zlrs_role_t role, uint32_t dut
 		.contact_ms = now_ms};
 }
 
+/* Keep the management and wire IDs stable when inserting a rate. */
+static const zlrs_phy_t ladder[] = {
+	ZLRS_PHY_FLRC_2600, ZLRS_PHY_FLRC_1300, ZLRS_PHY_FLRC_650,
+	ZLRS_PHY_FLRC_325,  ZLRS_PHY_LORA_SF6,  ZLRS_PHY_LORA_SF7,
+};
+BUILD_ASSERT(ARRAY_SIZE(ladder) == ZLRS_PHY_AUTO_COUNT);
+
+static size_t rate_index(zlrs_phy_t phy)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(ladder); i++) {
+		if (ladder[i] == phy) {
+			return i;
+		}
+	}
+	return 0;
+}
+
 static zlrs_band_action_t next_profile(zlrs_band_policy_t *p, const zlrs_link_cfg_t *cfg,
 				       zlrs_band_action_t action)
 {
+	const size_t rate = rate_index(cfg->phy);
 	p->target_subg = false;
 	if (cfg->region != ZLRS_REGION_ISM2400) {
 		/* Probe the most robust 2.4 GHz profile before recovering throughput. */
 		p->target_phy = action == ZLRS_BAND_PLAN ? ZLRS_PHY_LORA_SF7 : ZLRS_PHY_FLRC_2600;
-	} else if (cfg->phy + 1U < ZLRS_PHY_AUTO_COUNT) {
-		p->target_phy = cfg->phy + 1U;
+	} else if (rate + 1U < ARRAY_SIZE(ladder)) {
+		p->target_phy = ladder[rate + 1U];
 	} else {
 		p->target_subg = true;
 		p->target_phy = ZLRS_PHY_FLRC_2600;
@@ -109,8 +127,9 @@ zlrs_band_action_t zlrs_band_policy_update(zlrs_band_policy_t *p, const zlrs_lin
 				  ((p->quality[0].windows >= 2U && link->stats.lq_percent < 95U) ||
 				   (p->quality[1].windows >= 2U && link->peer_lq_percent < 95U));
 	const bool poor = weak || quality_poor;
+	const size_t rate = rate_index(cfg->phy);
 	const int16_t upgrade_floor =
-		subg || cfg->phy == 0U ? floor : zlrs_band_rssi_floor(false, cfg->phy - 1U) + 6;
+		subg || !rate ? floor : zlrs_band_rssi_floor(false, ladder[rate - 1U]) + 6;
 	const bool quality_healthy = link->stats.lq_percent >= 95U &&
 				     link->stats.lq_percent <= 100U &&
 				     link->peer_lq_percent >= 95U && link->peer_lq_percent <= 100U;
@@ -154,9 +173,9 @@ zlrs_band_action_t zlrs_band_policy_update(zlrs_band_policy_t *p, const zlrs_lin
 		if (cfg->region != ZLRS_REGION_ISM2400) {
 			return next_profile(p, cfg, ZLRS_BAND_PLAN);
 		}
-		if (cfg->phy > 0U) {
+		if (rate > 0U) {
 			p->target_subg = false;
-			p->target_phy = cfg->phy - 1U;
+			p->target_phy = ladder[rate - 1U];
 			return ZLRS_BAND_PLAN;
 		}
 	}

@@ -190,7 +190,7 @@ static bool handle_rx(zlrs_link_t *link, uint16_t len, uint32_t now_ms)
 								     : ZLRS_PKT_DATA_L2F)) {
 		return false;
 	}
-	if (frame.body.data.header.burst != link->status.cfg.burst) {
+	if (!link_data_valid(&link->status.cfg, &frame.body.data)) {
 		link->status.stats.rx_bad_frame++;
 		return false;
 	}
@@ -336,7 +336,7 @@ void zlrs_link_plan(const zlrs_link_t *link, zlrs_link_plan_t *plan)
 			     0U);
 		return;
 	}
-	/* In v14 each RX opportunity closes a burst. Until then transmit consecutive
+	/* In v15 each RX opportunity closes a burst. Until then transmit consecutive
 	 * retained packets, never more than one window ahead of the last ACK. */
 	const bool waiting = link->status.cfg.burst
 				     ? link->arq_cursor >= ZLRS_ARQ_WINDOW
@@ -397,8 +397,11 @@ void zlrs_link_init(zlrs_link_t *link, const zlrs_link_cfg_t *cfg,
 	const uint16_t max_frame = cfg->automatic_band || zlrs_phys[cfg->phy].lora_sf != 0U
 					   ? ZLRS_LORA_FRAME_MAX_LEN
 					   : ZLRS_FRAME_MAX_LEN;
-	link->status.cfg.data_mtu = MIN(cfg->data_mtu, max_frame - ZLRS_DATA_HEADROOM -
-							       zlrs_profile_tag_len(cfg->profile));
+	const uint16_t mtu =
+		cfg->automatic_band && link->status.cfg.burst
+			? zlrs_link_auto_mtu(cfg->region, cfg->phy)
+			: max_frame - ZLRS_DATA_HEADROOM - zlrs_profile_tag_len(cfg->profile);
+	link->status.cfg.data_mtu = MIN(cfg->data_mtu, mtu);
 	link->random = random;
 	link->random_ctx = random_ctx;
 	if (events != NULL) {
@@ -494,11 +497,15 @@ bool zlrs_link_plan_radio(zlrs_link_t *link, bool target_subg, zlrs_phy_t target
 
 bool zlrs_link_reconfigure_radio(zlrs_link_t *link, const zlrs_link_cfg_t *cfg, uint32_t now_ms)
 {
-	if (link->status.busy || cfg->region >= ZLRS_REGION_COUNT ||
-	    cfg->role != link->status.cfg.role || cfg->profile != link->status.cfg.profile ||
-	    cfg->arq != link->status.cfg.arq || cfg->data_mtu != link->status.cfg.data_mtu ||
-	    cfg->burst != link->status.cfg.burst ||
-	    cfg->automatic_band != link->status.cfg.automatic_band) {
+	const zlrs_link_cfg_t *old = &link->status.cfg;
+	uint16_t mtu = old->data_mtu;
+	if (old->automatic_band && old->burst && mtu >= ZLRS_AUTO_SHORT_MTU) {
+		mtu = zlrs_link_auto_mtu(cfg->region, cfg->phy);
+	}
+	if (link->status.busy || link->tx_claim_len || cfg->region >= ZLRS_REGION_COUNT ||
+	    (unsigned int)cfg->phy >= ZLRS_PHY_COUNT || cfg->role != old->role ||
+	    cfg->profile != old->profile || cfg->arq != old->arq || cfg->data_mtu != mtu ||
+	    cfg->burst != old->burst || cfg->automatic_band != old->automatic_band) {
 		return false;
 	}
 	uint8_t seed[4];

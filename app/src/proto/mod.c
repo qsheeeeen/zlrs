@@ -8,7 +8,7 @@ const zlrs_phy_spec_t zlrs_phys[ZLRS_PHY_COUNT] = {
 	[ZLRS_PHY_FLRC_325] = {325000U, 0, 600, -98, "FLRC 325 kbps"},
 	[ZLRS_PHY_LORA_SF6] = {75000U, 6, 300, -103, "LoRa SF6/BW1MHz"},
 	[ZLRS_PHY_LORA_SF7] = {43750U, 7, 300, -106, "LoRa SF7/BW1MHz"},
-	[ZLRS_PHY_FLRC_1300] = {1300000U, 0, 150, -89, "FLRC 1.3 Mbps"},
+	[ZLRS_PHY_FLRC_1300] = {1300000U, 0, 150, -92, "FLRC 1.3 Mbps"},
 };
 
 zlrs_phy_t zlrs_phy_for_rate(uint32_t rate_bps)

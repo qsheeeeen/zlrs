@@ -81,6 +81,8 @@ static void session_activate(zlrs_link_t *link)
 	link->arq_retries = 0U;
 	link->status.arq_seq = 0U;
 	link->arq_rx_started = false;
+	link->tx_prefix_acked = false;
+	link->rx_prefix_ready = false;
 	link->status.arq_ack_pending = false;
 }
 

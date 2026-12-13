@@ -1,6 +1,30 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "link/data.h"
+#include <string.h>
 #include <zephyr/sys/__assert.h>
+
+/* Automatic v15 uses the high three DATA sequence bits for fragmentation.
+ * The remaining four match the cumulative ACK and exceed twice the window.
+ * Per-attempt replay protection still uses the independent frame counter. */
+#define PREFIX     0x40U
+#define SUFFIX     0x20U
+#define PREFIX_ACK 0x10U
+
+BUILD_ASSERT(ZLRS_AUTO_FAST_MTU > ZLRS_AUTO_SHORT_MTU &&
+	     ZLRS_AUTO_FAST_MTU <= 2U * ZLRS_AUTO_SHORT_MTU);
+BUILD_ASSERT(ZLRS_BURST_ACK_MASK >= 2U * ZLRS_ARQ_WINDOW);
+
+static bool adaptive(const zlrs_link_cfg_t *cfg)
+{
+	return cfg->burst && cfg->automatic_band;
+}
+
+static uint16_t pool_mtu(const zlrs_link_cfg_t *cfg)
+{
+	/* Stable stride keeps sealed packets intact across a downgrade. */
+	return adaptive(cfg) && cfg->data_mtu >= ZLRS_AUTO_SHORT_MTU ? ZLRS_AUTO_FAST_MTU
+								     : cfg->data_mtu;
+}
 
 /* Single-owner packet FIFO and direct payload admission. */
 
@@ -11,7 +35,7 @@ static uint16_t packet_stride(uint16_t mtu)
 
 static uint16_t packet_limit(const zlrs_link_t *link)
 {
-	const uint16_t mtu = link->status.cfg.data_mtu;
+	const uint16_t mtu = pool_mtu(&link->status.cfg);
 	if (mtu == link->tx_pool_mtu) {
 		return link->tx_pool_limit;
 	}
@@ -40,7 +64,15 @@ uint16_t link_next_data_len(const zlrs_link_t *link)
 	if (link->arq_cursor >= link->tx_packet_count) {
 		return 0U;
 	}
-	return link->tx_packets[packet_index(link, link->arq_cursor)].len;
+	const uint16_t len = link->tx_packets[packet_index(link, link->arq_cursor)].len;
+	if (len <= link->status.cfg.data_mtu) {
+		return len;
+	}
+	/* Only the oldest outstanding packet can progress in two pieces. */
+	if (link->arq_cursor || link->status.cfg.data_mtu != ZLRS_AUTO_SHORT_MTU) {
+		return 0U;
+	}
+	return link->tx_prefix_acked ? len - ZLRS_AUTO_SHORT_MTU : ZLRS_AUTO_SHORT_MTU;
 }
 
 static void link_release_data(zlrs_link_t *link)
@@ -67,7 +99,7 @@ static uint16_t tx_space(const zlrs_link_t *link, uint16_t limit, uint16_t *inde
 	if (count != 0U) {
 		const uint16_t tail = packet_index(link, count - 1U);
 		const zlrs_tx_packet_t *packet = &link->tx_packets[tail];
-		const uint16_t room = packet->sealed ? 0U : mtu - packet->len;
+		const uint16_t room = packet->sealed || packet->len >= mtu ? 0U : mtu - packet->len;
 		space += room;
 		*index = room ? tail : packet_index(link, count);
 	}
@@ -93,7 +125,7 @@ uint8_t *zlrs_link_tx_reserve(zlrs_link_t *link, uint16_t *capacity)
 	}
 	const uint16_t mtu = link->status.cfg.data_mtu;
 	if (link->tx_packet_count == 0U) {
-		link->tx_pool_mtu = mtu;
+		link->tx_pool_mtu = pool_mtu(&link->status.cfg);
 		link->tx_pool_limit = limit;
 		if (index >= limit) {
 			index %= limit;
@@ -163,6 +195,7 @@ void link_complete_data(zlrs_link_t *link, bool success, uint32_t now_ms)
 static void arq_commit_ack(zlrs_link_t *link)
 {
 	link_release_data(link);
+	link->tx_prefix_acked = false;
 	link->status.arq_used--;
 	link->arq_launched = link->status.arq_used != 0U;
 	link->arq_local_failed = false;
@@ -224,6 +257,13 @@ bool link_arq_retry_due(const zlrs_link_t *link, uint32_t now_ms)
 uint8_t *link_build_data(zlrs_link_t *link, uint16_t data_len, uint16_t *size)
 {
 	uint8_t *buf = link->tx_buf;
+	const zlrs_link_cfg_t *cfg = &link->status.cfg;
+	uint8_t seq = cfg->arq || !data_len
+			      ? (link->status.arq_seq + link->arq_cursor) & ZLRS_DATA_SEQ_MASK
+			      : 0U;
+	if (adaptive(cfg)) {
+		seq = (seq & ZLRS_BURST_ACK_MASK) | (link->rx_prefix_ready ? PREFIX_ACK : 0U);
+	}
 	if (data_len != 0U) {
 		if (link->arq_cursor >= ZLRS_ARQ_WINDOW || data_len != link_next_data_len(link)) {
 			return NULL;
@@ -239,12 +279,19 @@ uint8_t *link_build_data(zlrs_link_t *link, uint16_t data_len, uint16_t *size)
 					   link->arq_launched ? link->slot_ms - link->arq_sent_ms
 							      : 0U);
 		}
-		buf = link_packet_bytes(link, packet_index(link, link->arq_cursor));
+		const uint16_t index = packet_index(link, link->arq_cursor);
+		uint8_t *packet = link_packet_bytes(link, index);
+		if (link->tx_packets[index].len > data_len) {
+			/* Never overwrite a retained suffix with the prefix's tag. */
+			const uint16_t offset = link->tx_prefix_acked ? ZLRS_AUTO_SHORT_MTU : 0U;
+			seq |= offset ? SUFFIX : PREFIX;
+			memcpy(buf + ZLRS_DATA_HEADROOM, packet + ZLRS_DATA_HEADROOM + offset,
+			       data_len);
+		} else {
+			buf = packet;
+		}
 	}
-	*size = encode_data(link, buf, data_len,
-			    link->status.cfg.arq || data_len == 0U
-				    ? (link->status.arq_seq + link->arq_cursor) & ZLRS_DATA_SEQ_MASK
-				    : 0U);
+	*size = encode_data(link, buf, data_len, seq);
 	if (*size == 0U) {
 		return NULL;
 	}
@@ -290,12 +337,42 @@ static bool deliver_data(zlrs_link_t *link, const uint8_t *bytes, uint16_t len)
 	return link->ev.on_data != NULL && len != 0U && link->ev.on_data(link->ev.ctx, bytes, len);
 }
 
+bool link_data_valid(const zlrs_link_cfg_t *cfg, const zlrs_data_view_t *view)
+{
+	if (view->header.burst != cfg->burst) {
+		return false;
+	}
+	if (!adaptive(cfg)) {
+		return true;
+	}
+	const uint8_t part = view->header.data_seq & (PREFIX | SUFFIX);
+	if (!part) {
+		return view->len <= cfg->data_mtu;
+	}
+	if (cfg->data_mtu != ZLRS_AUTO_SHORT_MTU || !view->len) {
+		return false;
+	}
+	return part == PREFIX
+		       ? view->len == ZLRS_AUTO_SHORT_MTU
+		       : part == SUFFIX && view->len <= ZLRS_AUTO_FAST_MTU - ZLRS_AUTO_SHORT_MTU;
+}
+
 void link_handle_data(zlrs_link_t *link, const zlrs_data_view_t *view, uint32_t now_ms)
 {
 	const zlrs_data_header_t *const data = &view->header;
-	const uint16_t data_len = view->len;
-	if (link->status.cfg.arq) {
+	const zlrs_link_cfg_t *cfg = &link->status.cfg;
+	const bool split = adaptive(cfg);
+	const uint8_t mask = split ? ZLRS_BURST_ACK_MASK : ZLRS_DATA_SEQ_MASK;
+	const uint8_t part = split ? data->data_seq & (PREFIX | SUFFIX) : 0U;
+	uint16_t data_len = view->len;
+	const uint8_t *bytes = view->bytes;
+	if (cfg->arq) {
 		handle_ack(link, data->ack, now_ms);
+		if (split && link->status.arq_used && (data->data_seq & PREFIX_ACK) &&
+		    data->ack == (link->status.arq_seq & ZLRS_BURST_ACK_MASK) &&
+		    link->tx_packets[link->queue_head].len > ZLRS_AUTO_SHORT_MTU) {
+			link->tx_prefix_acked = true;
+		}
 		if (link->status.cfg.burst && data->grant && !link->grant_slots) {
 			link->grant_slots = 3U;
 		}
@@ -327,10 +404,9 @@ void link_handle_data(zlrs_link_t *link, const zlrs_data_view_t *view, uint32_t 
 		return;
 	}
 	if (link->status.cfg.arq) {
-		const uint8_t seq = data->data_seq;
-		const uint8_t next = link->arq_rx_started
-					     ? (link->status.arq_rx_seq + 1U) & ZLRS_DATA_SEQ_MASK
-					     : 0U;
+		const uint8_t seq = data->data_seq & mask;
+		const uint8_t next =
+			link->arq_rx_started ? (link->status.arq_rx_seq + 1U) & mask : 0U;
 		link->status.arq_ack_pending = true;
 		if (seq != next) {
 			if (link->arq_rx_started && seq == link->status.arq_rx_seq) {
@@ -340,7 +416,22 @@ void link_handle_data(zlrs_link_t *link, const zlrs_data_view_t *view, uint32_t 
 			}
 			return;
 		}
-		if (deliver_data(link, view->bytes, data_len)) {
+		if (part == PREFIX) {
+			memcpy(link->reassembly, bytes, data_len);
+			link->rx_prefix_ready = true;
+			link->offer_slot = false;
+			return;
+		}
+		if (part == SUFFIX) {
+			if (!link->rx_prefix_ready) {
+				return;
+			}
+			memcpy(link->reassembly + ZLRS_AUTO_SHORT_MTU, bytes, data_len);
+			bytes = link->reassembly;
+			data_len += ZLRS_AUTO_SHORT_MTU;
+		}
+		if (deliver_data(link, bytes, data_len)) {
+			link->rx_prefix_ready = false;
 			link->offer_slot = data_len == link->status.cfg.data_mtu;
 			link->arq_rx_started = true;
 			link->status.arq_rx_seq = seq;

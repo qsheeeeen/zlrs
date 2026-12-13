@@ -201,7 +201,7 @@ def main():
     parser.add_argument("--raw", action="store_true", help="image must enable ZLRS_TEST_RAW_MS")
     parser.add_argument("--profiles", action="store_true",
                         help="sweep 2.4 GHz FLRC/LoRa profiles down and up (auto-mode peers)")
-    parser.add_argument("--phy", type=int, choices=range(5),
+    parser.add_argument("--phy", type=int, choices=range(6),
                         help="hold one automatic-mode PHY for a repeatable DATA measurement")
     parser.add_argument("--status-poll-hz", type=int, nargs="+", default=[0],
                         help="0..100 queries/s; one value or one per round, e.g. 0 50 0")
@@ -308,7 +308,7 @@ def main():
                 record["observations"] = []
                 names = ("active", "target", "queued", "rx", "bad", "duration_us", "goodput_Bps")
                 profile_names = ("FLRC 2.6 Mbps", "FLRC 650 kbps", "FLRC 325 kbps",
-                                 "LoRa SF6/BW1MHz", "LoRa SF7/BW1MHz")
+                                 "LoRa SF6/BW1MHz", "LoRa SF7/BW1MHz", "FLRC 1.3 Mbps")
                 steps = [(args.phy, number) for number in range(args.rounds)]
                 if args.profiles or args.phy is not None:
                     pinned = both(Op.PHY_PIN, 1)
@@ -322,7 +322,7 @@ def main():
                         raise RuntimeError("Profile sweep needs exactly one Leader")
                     leader = leaders[0]
                     if args.profiles:
-                        steps = [(phy, number) for phy in (0, 1, 2, 3, 4, 3, 2, 1, 0)
+                        steps = [(phy, number) for phy in (0, 5, 1, 2, 3, 4, 3, 2, 1, 5, 0)
                                  for number in range(args.rounds)]
                 for phy, number in steps:
                     if phy is not None:

@@ -1233,7 +1233,8 @@ static void automatic_frame(sim_t *sim, zlrs_band_policy_t policies[2])
 			target = info->band_plan.target_subg;
 			phy = static_cast<zlrs_phy_t>(info->band_plan.target_phy);
 			probe = !target &&
-				(info->cfg.region != ZLRS_REGION_ISM2400 || phy < info->cfg.phy);
+				(info->cfg.region != ZLRS_REGION_ISM2400 ||
+				 zlrs_phys[phy].rate_bps > zlrs_phys[info->cfg.phy].rate_bps);
 			changed = true;
 		} else {
 			const zlrs_link_observation_t observation = {.link = info,
@@ -1266,6 +1267,128 @@ static bool captured_band(const sim_t *sim, bool subg)
 	       sim->follower.link.status.cfg.region == domain &&
 	       !sim->leader.link.status.radio_acquiring &&
 	       !sim->follower.link.status.radio_acquiring;
+}
+
+static void start_wide_link()
+{
+	sim_init(&sim);
+	for (auto node : {&sim.leader, &sim.follower}) {
+		auto &cfg = node->link.status.cfg;
+		cfg.automatic_band = cfg.burst = true;
+		cfg.data_mtu = ZLRS_AUTO_FAST_MTU;
+	}
+	connect_saved(&sim, ZLRS_PROFILE_P1);
+	for (int i = 0; i < 5; i++) {
+		sim_frame(&sim);
+	}
+	zassert_true(captured_band(&sim, false));
+}
+
+static void change_phy(zlrs_phy_t phy)
+{
+	for (auto node : {&sim.leader, &sim.follower}) {
+		auto cfg = node->link.status.cfg;
+		cfg.phy = phy;
+		cfg.data_mtu = zlrs_link_auto_mtu(cfg.region, cfg.phy);
+		zassert_true(zlrs_link_reconfigure_radio(&node->link, &cfg, sim.now_ms));
+	}
+}
+
+ZTEST(Link, test_DowngradeAfterLostAckDoesNotReplayDeliveredBytes)
+{
+	start_wide_link();
+	auto &tx = sim.leader.link;
+	uint8_t data[ZLRS_AUTO_FAST_MTU * 4];
+	for (size_t i = 0; i < sizeof(data); ++i) {
+		data[i] = i ^ (i >> 8);
+	}
+	zassert_equal(zlrs_test_write(&tx, data, sizeof(data)), sizeof(data));
+	sim_frame(&sim);
+	sim_slot(&sim, ZLRS_SLOT_DATA_A);
+	sim_slot(&sim, ZLRS_SLOT_DATA_B);
+	sim_slot(&sim, ZLRS_SLOT_DATA_A);
+	zassert_equal(tx.status.arq_used, 3);
+	zassert_equal(sim.follower.received_len, sizeof(data));
+	change_phy(ZLRS_PHY_FLRC_1300);
+	for (int i = 0; i < 80; i++) {
+		sim_frame(&sim);
+	}
+	zassert_equal(tx.status.queue_count, 0);
+	zassert_equal(sim.follower.received_len, sizeof(data));
+	zassert_mem_equal(sim.follower.received, data, sizeof(data));
+}
+
+ZTEST(Link, test_ReassembleAcrossLostPrefixAckBackpressureAndUpgrade)
+{
+	for (bool upgrade : {false, true}) {
+		start_wide_link();
+		auto &tx = sim.leader.link;
+		auto &rx = sim.follower.link;
+		uint8_t data[ZLRS_AUTO_FAST_MTU + ZLRS_AUTO_SHORT_MTU + 1U];
+		for (size_t i = 0; i < sizeof(data); ++i) {
+			data[i] = i * 73;
+		}
+		zassert_equal(zlrs_test_write(&tx, data, sizeof(data)), sizeof(data));
+		sim.drop_leader = 1;
+		sim_frame(&sim);
+		change_phy(ZLRS_PHY_LORA_SF6);
+		for (int i = 0; i < 80 && !captured_band(&sim, false); i++) {
+			sim_frame(&sim);
+		}
+		zassert_true(captured_band(&sim, false));
+		sim.drop_follower = 1;
+		sim_frame(&sim);
+		zassert_true(rx.rx_prefix_ready);
+		zassert_false(tx.tx_prefix_acked);
+		sim_frame(&sim);
+		zassert_true(tx.tx_prefix_acked);
+		zassert_equal(tx.status.queue_count, sizeof(data));
+		sim.follower.blocked = true;
+		sim_frame(&sim);
+		zassert_equal(sim.follower.received_len, 0);
+		zassert_true(rx.rx_prefix_ready);
+		if (upgrade) {
+			change_phy(ZLRS_PHY_FLRC_2600);
+		}
+		sim.follower.blocked = false;
+		for (int i = 0; i < 80; i++) {
+			sim_frame(&sim);
+		}
+		zassert_equal(tx.status.queue_count, 0);
+		zassert_false(rx.rx_prefix_ready);
+		zassert_equal(sim.follower.received_len, sizeof(data));
+		zassert_mem_equal(sim.follower.received, data, sizeof(data));
+	}
+}
+
+ZTEST(Link, test_DuplexQueueWrapAndRepeatedMtuChanges)
+{
+	start_wide_link();
+	uint8_t data[12288];
+	for (size_t i = 0; i < sizeof(data); ++i) {
+		data[i] = (i * 31) ^ (i >> 7);
+	}
+	size_t sent[2] = {};
+	node_t *nodes[] = {&sim.leader, &sim.follower};
+	for (unsigned i = 0; i < 600; ++i) {
+		if (i % 17 == 4 && i < 150) {
+			change_phy(i % 2 ? ZLRS_PHY_FLRC_2600 : ZLRS_PHY_FLRC_1300);
+		}
+		for (int n = 0; n < 2; ++n) {
+			sent[n] += zlrs_test_write(&nodes[n]->link, data + sent[n],
+						   sizeof(data) - sent[n]);
+		}
+		sim.drop_leader = i % 7 == 3;
+		sim.drop_follower = i % 11 == 5;
+		sim.corrupt_air = i % 13 == 1;
+		sim.follower.blocked = i % 19 < 3;
+		sim_frame(&sim);
+	}
+	for (auto node : nodes) {
+		zassert_equal(node->link.status.queue_count, 0);
+		zassert_equal(node->received_len, sizeof(data));
+		zassert_mem_equal(node->received, data, sizeof(data));
+	}
 }
 
 ZTEST(Link, test_CaptureWaitsForPhase)
@@ -1474,7 +1597,7 @@ ZTEST(Link, test_BandPlanSecurity)
 	inject(&sim.follower, &f, 15U, follower->link_auth_in, sim.now_ms, false);
 	zexpect_equal(follower->last_rx_seq, baseline + 1U);
 	f.body.schedule.band_plan.phy = ZLRS_PHY_FLRC_2600;
-	f.body.schedule.band_plan.target_phy = ZLRS_PHY_FLRC_1300;
+	f.body.schedule.band_plan.target_phy = ZLRS_PHY_COUNT;
 	inject(&sim.follower, &f, 15U, follower->link_auth_in, sim.now_ms, false);
 	zexpect_equal(follower->last_rx_seq, baseline + 1U);
 	f.body.schedule.band_plan.target_phy = ZLRS_PHY_LORA_SF6;

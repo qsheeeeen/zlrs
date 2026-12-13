@@ -76,7 +76,7 @@ static int control(struct smp_streamer *ctxt)
 	} else if (op == TEST_PHY_PIN || op == TEST_PHY_STATUS) {
 		rc = zlrs_test_phy_control(&report, op, arg);
 	} else if (op == TEST_PHY_REQUEST) {
-		rc = arg <= ZLRS_PHY_LORA_SF7 ? zlrs_rf_phy_request(arg) : -EINVAL;
+		rc = arg < ZLRS_PHY_AUTO_COUNT ? zlrs_rf_phy_request(arg) : -EINVAL;
 		if (rc == 0) {
 			zlrs_test_print(&report, "queued profile %u: %s", arg, zlrs_phy_name(arg));
 		}

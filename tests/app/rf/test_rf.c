@@ -210,7 +210,8 @@ static void peer_update_band(void)
 	if (zlrs_band_switch_due(info->frame_index, info->band_plan.switch_frame)) {
 		subg = info->band_plan.target_subg;
 		phy = info->band_plan.target_phy;
-		probe = !subg && (info->cfg.region != ZLRS_REGION_ISM2400 || phy < info->cfg.phy);
+		probe = !subg && (info->cfg.region != ZLRS_REGION_ISM2400 ||
+				  zlrs_phys[phy].rate_bps > zlrs_phys[info->cfg.phy].rate_bps);
 		change = true;
 	} else {
 
@@ -234,6 +235,9 @@ static void peer_update_band(void)
 		zlrs_link_cfg_t cfg = peer.status.cfg;
 		cfg.region = subg ? ZLRS_REGION_CN433 : ZLRS_REGION_ISM2400;
 		cfg.phy = subg ? ZLRS_PHY_FLRC_325 : (phy);
+		if (cfg.burst) {
+			cfg.data_mtu = zlrs_link_auto_mtu(cfg.region, cfg.phy);
+		}
 		cfg.tx_power_dbm = subg ? 10 : 12;
 		zlrs_power_init(&peer_power, cfg.tx_power_dbm, subg ? -10 : -17, now);
 		const uint32_t prepare =
@@ -746,8 +750,11 @@ static void automatic_acceptance(void)
 	static const struct {
 		int16_t rssi;
 		zlrs_phy_t phy;
-	} margins[] = {
-		{-97, ZLRS_PHY_FLRC_325}, {-102, ZLRS_PHY_LORA_SF6}, {-105, ZLRS_PHY_LORA_SF7}};
+	} margins[] = {{-91, ZLRS_PHY_FLRC_1300},
+		       {-93, ZLRS_PHY_FLRC_650},
+		       {-97, ZLRS_PHY_FLRC_325},
+		       {-102, ZLRS_PHY_LORA_SF6},
+		       {-105, ZLRS_PHY_LORA_SF7}};
 
 	for (size_t i = 0; i < ARRAY_SIZE(margins); i++) {
 		rssi_24 = margins[i].rssi;
@@ -1043,7 +1050,15 @@ ZTEST(rf_results, test_rx_fifo_read_can_finish_after_window_close)
 		start_automatic_peers();
 		frames(150);
 		zassert_true(both_on_band(false));
-		zassert_equal(zlrs_rf_state()->slot_prepare_us, CONFIG_ZLRS_APP_AUTO_24_PREPARE_US);
+		const uint16_t mtu = local->status.cfg.data_mtu;
+		zassert_equal(mtu, IS_ENABLED(CONFIG_ZLRS_APP_BURST) ? ZLRS_AUTO_FAST_MTU
+								     : ZLRS_AUTO_SHORT_MTU);
+		zassert_equal(
+			zlrs_rf_state()->slot_prepare_us +
+				zlrs_phy_airtime_us(ZLRS_PHY_FLRC_2600,
+						    mtu + ZLRS_DATA_HEADROOM + ZLRS_TAG_LEN),
+			CONFIG_ZLRS_APP_AUTO_24_PREPARE_US +
+				zlrs_phy_airtime_us(ZLRS_PHY_FLRC_2600, ZLRS_LORA_FRAME_MAX_LEN));
 	} else {
 		connected_peers();
 		const uint32_t prepare = RF_TEST_BAND_SUBG ? CONFIG_ZLRS_APP_PREPARE_US

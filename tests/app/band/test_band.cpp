@@ -76,14 +76,15 @@ using BandProfilesParam = PhyMargin;
 
 static const BandProfilesParam BandProfiles_values[] = {
 	PhyMargin{ZLRS_PHY_FLRC_2600, -89, "Flrc2600"},
+	PhyMargin{ZLRS_PHY_FLRC_1300, -92, "Flrc1300"},
 	PhyMargin{ZLRS_PHY_FLRC_650, -94, "Flrc650"},
 	PhyMargin{ZLRS_PHY_FLRC_325, -98, "Flrc325"},
 	PhyMargin{ZLRS_PHY_LORA_SF6, -103, "LoraSf6"},
 	PhyMargin{ZLRS_PHY_LORA_SF7, -106, "LoraSf7"},
 };
 
-static const char *const BandProfiles_names[] = {"Flrc2600", "Flrc650", "Flrc325", "LoraSf6",
-						 "LoraSf7"};
+static const char *const BandProfiles_names[] = {"Flrc2600", "Flrc1300", "Flrc650",
+						 "Flrc325",  "LoraSf6",  "LoraSf7"};
 static constexpr auto BandProfiles_params = named_cases<BandProfiles_values, BandProfiles_names>();
 
 ZTEST_P(BandProfiles, test_RssiAtFloorKeepsCurrentProfile)
@@ -118,7 +119,10 @@ ZTEST_P(BandProfiles, test_DowngradeRequiresTwoSecondsAfterPowerBoost)
 	o.link.peer_rssi_dbm = param.floor - 1;
 	zexpect_equal(evaluate(&p, &o), ZLRS_BAND_PLAN);
 	zexpect_equal(p.target_subg, param.phy == ZLRS_PHY_LORA_SF7);
-	zexpect_equal(p.target_phy, param.phy == ZLRS_PHY_LORA_SF7 ? 0U : param.phy + 1U);
+	zexpect_equal(p.target_phy, param.phy == ZLRS_PHY_FLRC_2600   ? ZLRS_PHY_FLRC_1300
+				    : param.phy == ZLRS_PHY_FLRC_1300 ? ZLRS_PHY_FLRC_650
+				    : param.phy == ZLRS_PHY_LORA_SF7  ? 0U
+								      : param.phy + 1U);
 }
 
 ZTEST_INSTANTIATE_TEST_SUITE_P(cases, BandProfiles, test_DowngradeRequiresTwoSecondsAfterPowerBoost,
@@ -317,7 +321,7 @@ ZTEST(BandPolicy, test_UpgradeToleratesSmallLossButRequiresReceiveMargin)
 		zexpect_equal(evaluate(&p, &o), ZLRS_BAND_KEEP);
 		o.now_ms = o.link.last_rx_ms = o.link.last_peer_feedback_ms = 60100;
 		zexpect_equal(evaluate(&p, &o), ZLRS_BAND_PLAN);
-		zexpect_equal(p.target_phy, ZLRS_PHY_FLRC_2600);
+		zexpect_equal(p.target_phy, ZLRS_PHY_FLRC_1300);
 	}
 	sample_cfg.region = ZLRS_REGION_ISM2400;
 	sample_cfg.phy = ZLRS_PHY_FLRC_650;
@@ -325,7 +329,7 @@ ZTEST(BandPolicy, test_UpgradeToleratesSmallLossButRequiresReceiveMargin)
 	for (uint32_t now : {100U, 60100U}) {
 		BandSample o;
 		good(now, &o);
-		o.link.stats.last_rssi = -84; /* Below the faster PHY's -83 dBm upgrade boundary. */
+		o.link.stats.last_rssi = -87; /* Below the faster PHY's -86 dBm upgrade boundary. */
 		zexpect_equal(evaluate(&p, &o), ZLRS_BAND_KEEP);
 	}
 }
@@ -413,7 +417,10 @@ ZTEST(BandPolicy, test_FailedSubgCaptureResumesFullSweep)
 	sample_cfg.phy = ZLRS_PHY_FLRC_2600;
 	zlrs_band_policy_reset(&p, false, 0, 0);
 	BandSample o;
-	good(28000, &o);
+	good(p.dwell_ms - 1U, &o);
+	o.link.radio_acquiring = true;
+	zexpect_equal(evaluate(&p, &o), ZLRS_BAND_KEEP);
+	good(p.dwell_ms, &o);
 	o.link.radio_acquiring = true;
 	zexpect_equal(evaluate(&p, &o), ZLRS_BAND_SEARCH);
 	zexpect_false(p.target_subg);

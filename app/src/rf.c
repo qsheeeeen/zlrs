@@ -246,9 +246,17 @@ static void link_config(zlrs_role_t role, zlrs_profile_t profile, bool automatic
 							    : CONFIG_ZLRS_APP_DATA_RATE_BPS);
 	const uint32_t prepare_24_us =
 		automatic ? CONFIG_ZLRS_APP_AUTO_24_PREPARE_US : CONFIG_ZLRS_APP_DATA_24_PREPARE_US;
-	const uint32_t prepare_us = subg ? CONFIG_ZLRS_APP_PREPARE_US : prepare_24_us;
-	/* A common MTU preserves outstanding ARQ packets across FLRC/LoRa changes. */
-	const uint16_t max_frame = automatic ? ZLRS_LORA_FRAME_MAX_LEN : ZLRS_FRAME_MAX_LEN;
+	uint32_t prepare_us = subg ? CONFIG_ZLRS_APP_PREPARE_US : prepare_24_us;
+	const bool burst = IS_ENABLED(CONFIG_ZLRS_APP_BURST) && profile == ZLRS_PROFILE_P1;
+	uint16_t max_frame = automatic ? ZLRS_LORA_FRAME_MAX_LEN : ZLRS_FRAME_MAX_LEN;
+	if (automatic && burst && !subg) {
+		/* Spend only the extra airtime, preserving the short-packet cadence. */
+		max_frame = zlrs_link_auto_mtu(ZLRS_REGION_ISM2400, selected_phy) +
+			    ZLRS_DATA_HEADROOM + ZLRS_TAG_LEN;
+		const uint32_t extra = zlrs_phy_airtime_us(selected_phy, max_frame) -
+				       zlrs_phy_airtime_us(selected_phy, ZLRS_LORA_FRAME_MAX_LEN);
+		prepare_us -= MIN(prepare_us - 100U, extra);
+	}
 	const uint16_t mtu = max_frame - ZLRS_FRAME_HDR_LEN - ZLRS_DATA_PREFIX_LEN -
 			     zlrs_profile_tag_len(profile);
 	const uint32_t slot_budget = prepare_us + CONFIG_ZLRS_APP_TX_GUARD_US +
@@ -295,7 +303,7 @@ static void link_config(zlrs_role_t role, zlrs_profile_t profile, bool automatic
 
 		.resync_every_n = resync_every_n,
 		.automatic_band = automatic,
-		.burst = IS_ENABLED(CONFIG_ZLRS_APP_BURST) && profile == ZLRS_PROFILE_P1,
+		.burst = burst,
 	};
 	LOG_INF("data %s: mtu=%u frame=%u us rate=%u Hz", subg ? "sub-G" : "2.4G",
 		out->config.data_mtu, period_us, 1000000U / period_us);
@@ -438,7 +446,8 @@ static void update_band(uint32_t now_ms)
 		change_band(info->band_plan.target_subg ? ZLRS_DATA_BAND_SUBG : ZLRS_DATA_BAND_24,
 			    info->band_plan.target_phy,
 			    !info->band_plan.target_subg &&
-				    (is_subg() || info->band_plan.target_phy < info->cfg.phy),
+				    (is_subg() || zlrs_phys[info->band_plan.target_phy].rate_bps >
+							  zlrs_phys[info->cfg.phy].rate_bps),
 			    now_ms);
 		return;
 	}
