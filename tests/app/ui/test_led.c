@@ -36,7 +36,7 @@ static const struct device *const physical_strip = DEVICE_DT_GET_OR_NULL(DT_ALIA
 static int record_rgb(const struct device *dev, struct led_rgb *pixels, size_t count)
 {
 	ARG_UNUSED(dev);
-	if (count != 1U) {
+	if (count != 1U || pixels[0].r > 2U || pixels[0].g > 2U || pixels[0].b > 2U) {
 		return -EINVAL;
 	}
 	k_spinlock_key_t key = k_spin_lock(&capture_lock);
@@ -76,21 +76,16 @@ DEVICE_DT_DEFINE(DT_NODELABEL(led_test), NULL, NULL, NULL, NULL, POST_KERNEL,
 		 CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &led_api);
 
 static const struct led_rgb off = {0};
-static const struct led_rgb white = {.r = 255U, .g = 255U, .b = 255U};
-static const struct led_rgb purple = {.r = 160U, .b = 200U};
-static const struct led_rgb yellow = {.r = 255U, .g = 180U};
-static const struct led_rgb green = {.g = 255U};
-static const struct led_rgb blue = {.g = 90U, .b = 255U};
-static const struct led_rgb red = {.r = 255U};
-static const struct led_rgb orange = {.r = 255U, .g = 80U};
+static const struct led_rgb white = {.r = 2U, .g = 2U, .b = 2U};
+static const struct led_rgb purple = {.r = 1U, .b = 2U};
+static const struct led_rgb yellow = {.r = 2U, .g = 2U};
+static const struct led_rgb green = {.g = 2U};
+static const struct led_rgb blue = {.g = 1U, .b = 2U};
+static const struct led_rgb red = {.r = 2U};
+static const struct led_rgb orange = {.r = 2U, .g = 1U};
 
 static bool same_color(struct led_rgb a, struct led_rgb b)
 {
-#if IS_ENABLED(CONFIG_ZLRS_APP_DEBUG)
-	b.r = b.r * CONFIG_ZLRS_APP_DEBUG_LED_BRIGHTNESS_PERCENT / 100U;
-	b.g = b.g * CONFIG_ZLRS_APP_DEBUG_LED_BRIGHTNESS_PERCENT / 100U;
-	b.b = b.b * CONFIG_ZLRS_APP_DEBUG_LED_BRIGHTNESS_PERCENT / 100U;
-#endif
 	return a.r == b.r && a.g == b.g && a.b == b.b;
 }
 

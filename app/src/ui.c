@@ -78,14 +78,15 @@ ZBUS_CHAN_ADD_OBS(zlrs_serial_chan, zlrs_ui_sub, 0);
 /* The board's status pixel: NULL when this board has no `zlrs-led` alias or the node is off */
 static const struct device *const led_strip = DEVICE_DT_GET_OR_NULL(DT_ALIAS(zlrs_led));
 
+/* Use the same dim palette on every build. Each channel stays below 1% (2/255). */
 static const struct led_rgb off = {0};
-static const struct led_rgb white = {.r = 255U, .g = 255U, .b = 255U};
-static const struct led_rgb purple = {.r = 160U, .b = 200U};
-static const struct led_rgb yellow = {.r = 255U, .g = 180U};
-static const struct led_rgb blue = {.g = 90U, .b = 255U};
-static const struct led_rgb green = {.g = 255U};
-static const struct led_rgb red = {.r = 255U};
-static const struct led_rgb orange = {.r = 255U, .g = 80U};
+static const struct led_rgb white = {.r = 2U, .g = 2U, .b = 2U};
+static const struct led_rgb purple = {.r = 1U, .b = 2U};
+static const struct led_rgb yellow = {.r = 2U, .g = 2U};
+static const struct led_rgb blue = {.g = 1U, .b = 2U};
+static const struct led_rgb green = {.g = 2U};
+static const struct led_rgb red = {.r = 2U};
+static const struct led_rgb orange = {.r = 2U, .g = 1U};
 
 static struct led_rgb blink(struct led_rgb color, uint32_t now_ms, uint32_t period_ms,
 			    uint32_t on_ms)
@@ -156,15 +157,6 @@ static int led_write(struct led_rgb color)
 	}
 
 	pixels[0] = color;
-#if IS_ENABLED(CONFIG_ZLRS_APP_DEBUG)
-	/* Attenuate the complete frame in bench images. */
-	pixels[0].r = (uint8_t)(((uint16_t)color.r * CONFIG_ZLRS_APP_DEBUG_LED_BRIGHTNESS_PERCENT) /
-				100U);
-	pixels[0].g = (uint8_t)(((uint16_t)color.g * CONFIG_ZLRS_APP_DEBUG_LED_BRIGHTNESS_PERCENT) /
-				100U);
-	pixels[0].b = (uint8_t)(((uint16_t)color.b * CONFIG_ZLRS_APP_DEBUG_LED_BRIGHTNESS_PERCENT) /
-				100U);
-#endif
 
 	/*
 	 * A failed strip write has to be reported: the LED is the only local feedback, and when the

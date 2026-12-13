@@ -9,4 +9,3 @@ tests:
   zlrs.ui.debug:
     extra_configs:
       - CONFIG_ZLRS_APP_DEBUG=y
-      - CONFIG_ZLRS_APP_DEBUG_LED_BRIGHTNESS_PERCENT=1
