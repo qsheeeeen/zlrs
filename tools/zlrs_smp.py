@@ -2,10 +2,12 @@
 """Application SMP groups using the standard smpclient serial transport."""
 
 import asyncio
+from functools import lru_cache
 
 
-def request_type(group, fields=None):
-    """Build command 0 for an application group, including its native error types."""
+@lru_cache(maxsize=32)
+def _request_class(group, read):
+    """Compile the SMP models once per group and direction. Never cache payloads."""
     from pydantic import ConfigDict
     from smp import error, message
 
@@ -15,13 +17,13 @@ def request_type(group, fields=None):
     class GroupErrorV2(error.ErrorV2[error.MGMT_ERR]):
         _GROUP_ID = group
 
-    class Response(message.ReadResponse if fields is None else message.WriteResponse):
+    class Response(message.ReadResponse if read else message.WriteResponse):
         _GROUP_ID = group
         _COMMAND_ID = 0
         model_config = ConfigDict(extra="allow", frozen=True)
         result: int
 
-    class Request(message.ReadRequest if fields is None else message.WriteRequest):
+    class Request(message.ReadRequest if read else message.WriteRequest):
         _GROUP_ID = group
         _COMMAND_ID = 0
         _Response = Response
@@ -29,7 +31,12 @@ def request_type(group, fields=None):
         _ErrorV2 = GroupErrorV2
         model_config = ConfigDict(extra="allow", frozen=True)
 
-    return Request(**(fields or {}))
+    return Request
+
+
+def request_type(group, fields=None):
+    # Each message needs a fresh sequence number, even for identical commands.
+    return _request_class(group, fields is None)(**(fields or {}))
 
 
 def request(port, group, fields=None, timeout=10.0, baud=115200):

@@ -177,6 +177,17 @@ class NativeClientTests(unittest.TestCase):
         self.assertEqual(request._COMMAND_ID, 0)
         self.assertEqual(request.model_extra, {"op": m.CMD_SET_ROLE, "value": b"\x01"})
 
+    def test_models_are_reused_by_group_and_direction_only(self):
+        from smp.header import OP
+        first = m.request_type(66, {"op": 1, "value": b"first"})
+        second = m.request_type(66, {"op": 2, "value": b"second"})
+        self.assertIs(type(first), type(second))
+        self.assertNotEqual(first.header.sequence, second.header.sequence)
+        self.assertEqual(second.model_extra, {"op": 2, "value": b"second"})
+        self.assertEqual(m.request_type(66).header.op, OP.READ)
+        self.assertEqual(m.request_type(66, {}).header.op, OP.WRITE)
+        self.assertEqual(m.request_type(65, {})._Response._GROUP_ID, 65)
+
     def test_native_error_response_retains_product_group(self):
         from smp import header, error
         request = m.request_type(66, {"op": 126})

@@ -112,8 +112,22 @@ def main() -> int:
     write_errors = []
     interrupted = False
 
+    def record(chunk):
+        nonlocal mismatch_bytes, first_mismatch
+        offset = len(received)
+        expected = transmitted[offset:offset + len(chunk)]
+        if expected != chunk:
+            for index, byte in enumerate(chunk):
+                if index >= len(expected) or expected[index] != byte:
+                    mismatch_bytes += 1
+                    if first_mismatch is None:
+                        first_mismatch = offset + index
+        received.extend(chunk)
+
     try:
-        data = serial.Serial(data_path, 115200, timeout=0.01, write_timeout=2)
+        # A full-size read must not pace an unthrottled sender.
+        interval = args.interval_ms / 1000.0
+        data = serial.Serial(data_path, 115200, timeout=min(0.01, interval), write_timeout=2)
         if management_path is not None:
             management = mgmt.ManagementClient(management_path, timeout=1)
             client = management.__enter__()
@@ -136,7 +150,6 @@ def main() -> int:
         next_status = start + args.status_interval if client is not None else float("inf")
         next_timeline = start + 1.0
         last_progress = start
-        rx_offset = 0
         while time.monotonic() < end_at:
             now = time.monotonic()
             if now >= next_send:
@@ -149,26 +162,11 @@ def main() -> int:
                 except Exception as exc:
                     write_errors.append(f"write at {len(transmitted)}: {exc}")
                     break
-                next_send = max(next_send + args.interval_ms / 1000.0,
-                                time.monotonic() + args.interval_ms / 1000.0)
-                if args.interval_ms == 0:
-                    next_send = time.monotonic()
+                next_send = time.monotonic() + interval
 
             chunk = data.read(4096)
             if chunk:
-                expected = transmitted[rx_offset:rx_offset + len(chunk)]
-                compared = min(len(expected), len(chunk))
-                for index in range(compared):
-                    if expected[index] != chunk[index]:
-                        mismatch_bytes += 1
-                        if first_mismatch is None:
-                            first_mismatch = rx_offset + index
-                if compared < len(chunk):
-                    mismatch_bytes += len(chunk) - compared
-                    if first_mismatch is None:
-                        first_mismatch = rx_offset + compared
-                received.extend(chunk)
-                rx_offset += len(chunk)
+                record(chunk)
 
             now = time.monotonic()
             if client is not None and now >= next_status:
@@ -191,6 +189,7 @@ def main() -> int:
                 last_progress = now
 
         # Drain the return path after the last transmit for up to three seconds.
+        data.timeout = 0.01
         drain_until = time.monotonic() + 3.0
         while time.monotonic() < drain_until:
             chunk = data.read(4096)
@@ -198,19 +197,7 @@ def main() -> int:
                 if len(received) >= len(transmitted):
                     break
                 continue
-            expected = transmitted[rx_offset:rx_offset + len(chunk)]
-            compared = min(len(expected), len(chunk))
-            for index in range(compared):
-                if expected[index] != chunk[index]:
-                    mismatch_bytes += 1
-                    if first_mismatch is None:
-                        first_mismatch = rx_offset + index
-            if compared < len(chunk):
-                mismatch_bytes += len(chunk) - compared
-                if first_mismatch is None:
-                    first_mismatch = rx_offset + compared
-            received.extend(chunk)
-            rx_offset += len(chunk)
+            record(chunk)
 
         if client is not None:
             post = sample_status(client)

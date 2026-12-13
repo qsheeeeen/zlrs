@@ -1,4 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -37,3 +42,26 @@ class StatusSamplingTests(unittest.TestCase):
         metrics = loopback.sample_status(client)["metrics"]
         for key in ("rssi_dbm", "peer_rssi_dbm", "lq_percent", "peer_lq_percent"):
             self.assertNotIn(key, metrics)
+
+
+class LoopbackTests(unittest.TestCase):
+    def test_unpaced_capture_and_drain_count_corrupt_and_extra_bytes(self):
+        with tempfile.TemporaryDirectory() as folder, patch("serial.Serial") as serial, \
+                patch("sys.argv", ["loopback", "--device", "/fake", "--no-status",
+                                   "--duration", "1", "--interval-ms", "0", "--out-dir", folder]), \
+                patch.object(loopback, "time") as clock, contextlib.redirect_stdout(io.StringIO()):
+            port = serial.return_value
+            port.write.side_effect = len
+            data = loopback.random.Random(loopback.SEED).randbytes(32)
+            corrupted = data[10:15] + bytes([data[15] ^ 1]) + data[16:] + b"!"
+            port.read.side_effect = [data[:10], corrupted, b""]
+            # Finish the capture after one read, then process the remaining bytes in drain.
+            clock.monotonic.side_effect = lambda: float(port.read.call_count)
+            self.assertEqual(loopback.main(), 1)
+            self.assertEqual(serial.call_args.kwargs["timeout"], 0)
+            self.assertGreater(port.timeout, 0)
+            summary = json.loads((Path(folder) / "summary.json").read_text())
+            self.assertFalse(summary["write_errors"])
+            self.assertEqual(summary["first_mismatch_offset"], 15)
+            self.assertEqual(summary["mismatch_bytes_at_arrival"], 2)
+            self.assertEqual(summary["extra_bytes"], 1)
